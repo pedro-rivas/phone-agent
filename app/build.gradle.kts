@@ -33,6 +33,9 @@ android {
         release {
             buildConfigField("String", "DEBUG_API_KEY", "\"\"")
             isMinifyEnabled = false
+            // Personal sideload builds are signed with this machine's debug key.
+            // Use a real release key before publishing anywhere.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
