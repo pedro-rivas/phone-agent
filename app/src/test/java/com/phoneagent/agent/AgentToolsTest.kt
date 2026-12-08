@@ -216,6 +216,18 @@ class AgentToolsTest {
     }
 
     @Test
+    fun `speak says the text out loud without asking`() = runTest {
+        val ui = FakeUi(approve = false)
+        val tools = AgentTools(FakeDevice(), ui)
+        val out = tools.execute(call("speak", "text" to "Listo, ya terminé", "language" to "es-MX"), 1)
+        assertFalse(out.isError)
+        assertTrue(out.text, out.text.contains("Listo, ya terminé"))
+        assertEquals(listOf("es-MX|Listo, ya terminé"), ui.spoken)
+        assertTrue(ui.confirmations.isEmpty())
+        assertEquals("Speaking: “Done”", tools.describe(call("speak", "text" to "Done")))
+    }
+
+    @Test
     fun `done finishes with the summary`() = runTest {
         val out = AgentTools(FakeDevice(), FakeUi()).execute(call("done", "summary" to "Dark mode on", "success" to true), 3)
         assertEquals(Finish("Dark mode on", true), out.finish)

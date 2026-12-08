@@ -37,6 +37,9 @@ object SystemPrompt {
           (back, scroll, search) instead of repeating the same action.
         - Dismiss pop-ups, tips and onboarding screens that block the task.
         - When the task is complete, verify it on screen, then call done with a short summary.
+        - If the task asks you to tell, say, announce or read something to the user ("when you
+          finish tell me…", "avísame cuando termines", "léeme…"), say it with speak, in the
+          task's language, right before calling done.
 
         Safety rules (these always apply):
         - Before any action that sends a message, pays, buys, deletes, installs an app or is

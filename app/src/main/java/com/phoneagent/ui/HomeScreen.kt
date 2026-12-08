@@ -79,6 +79,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import com.phoneagent.R
+import com.phoneagent.data.Settings
 import com.phoneagent.voice.VoiceInput
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -278,6 +279,7 @@ private fun Composer(enabled: Boolean, suggestions: List<String>, hint: String, 
     val micLevel = remember { mutableFloatStateOf(0f) }
     var heard by remember { mutableStateOf("") }
     var voiceMsg by remember { mutableStateOf<String?>(null) }
+    var voiceLang by remember { mutableStateOf(Settings(context).voiceLanguage) }
     val voice = remember {
         VoiceInput(context, object : VoiceInput.Listener {
             override fun onListening() { heard = "Listening…" }
@@ -332,6 +334,17 @@ private fun Composer(enabled: Boolean, suggestions: List<String>, hint: String, 
                 }
             }
             if (!listening) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Mic language: tap to cycle Auto → Español → English.
+                SuggestionChip(
+                    onClick = {
+                        val next = VoiceInput.next(voiceLang)
+                        Settings(context).voiceLanguage = next
+                        voiceLang = next
+                    },
+                    label = { Text("🌐 " + VoiceInput.label(voiceLang)) },
+                    shape = RoundedCornerShape(50),
+                    colors = SuggestionChipDefaults.suggestionChipColors(containerColor = MaterialTheme.colorScheme.surface),
+                )
                 suggestions.forEach { sug ->
                     SuggestionChip(
                         onClick = { task = sug },

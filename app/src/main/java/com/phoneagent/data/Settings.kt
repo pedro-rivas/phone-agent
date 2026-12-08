@@ -37,6 +37,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("ask_before_social", false)
         set(value) { prefs.edit().putBoolean("ask_before_social", value).apply() }
 
+    /** Language for the mic: "auto" (English or Spanish, detected), or a fixed tag like "es-MX". */
+    var voiceLanguage: String
+        get() = prefs.getString("voice_language", null) ?: "auto"
+        set(value) { prefs.edit().putString("voice_language", value).apply() }
+
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }

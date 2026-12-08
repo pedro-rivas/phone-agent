@@ -72,6 +72,8 @@ class FakeUi(var approve: Boolean = true, var answer: String? = "Ana") : AgentUi
     override fun onStep(step: Int, description: String) { steps += "$step $description" }
     override suspend fun confirm(description: String): Boolean { confirmations += description; return approve }
     override suspend fun ask(question: String): String? = answer
+    val spoken = mutableListOf<String>()
+    override suspend fun speak(text: String, language: String?): String? { spoken += "$language|$text"; return null }
 }
 
 fun call(name: String, vararg args: Pair<String, Any>, id: String = "t_$name") = ToolCall(

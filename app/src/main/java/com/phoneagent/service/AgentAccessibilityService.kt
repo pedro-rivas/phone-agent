@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import com.phoneagent.agent.AgentLoop
 import com.phoneagent.agent.AgentUi
+import com.phoneagent.voice.Speaker
 import com.phoneagent.data.RecentTasks
 import com.phoneagent.data.RunHistory
 import com.phoneagent.data.RunStatus
@@ -95,6 +96,7 @@ class AgentAccessibilityService : AccessibilityService() {
      * instance can be torn down after the new one connected, so only clear shared state
      * that still belongs to this instance.
      */
+    private val speaker by lazy { Speaker(this) }
     private var debugDump: android.content.BroadcastReceiver? = null
 
     /**
@@ -133,6 +135,7 @@ class AgentAccessibilityService : AccessibilityService() {
         destroying = true
         scope.cancel()
         if (::overlay.isInitialized) overlay.removeAll()
+        speaker.shutdown()
         if (instance === this) {
             instance = null
             _connected.value = false
@@ -174,6 +177,11 @@ class AgentAccessibilityService : AccessibilityService() {
                 RunLog.add("Eval: question left unanswered: $question"); null
             } else overlay.ask(question)).also {
                 RunHistory.step(runId, "Asked you: $question", record = true)
+            }
+            override suspend fun speak(text: String, language: String?): String? {
+                RunLog.add("Speaking (${language ?: "default"}): $text")
+                RunHistory.step(runId, "Said: $text", record = true)
+                return speaker.speak(text, language)
             }
         }
         tookOver = false

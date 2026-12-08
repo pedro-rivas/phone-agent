@@ -44,4 +44,6 @@ interface AgentUi {
     fun onStep(step: Int, description: String)
     suspend fun confirm(description: String): Boolean
     suspend fun ask(question: String): String?
+    /** Says [text] out loud. Returns an error message, or null when it was spoken. */
+    suspend fun speak(text: String, language: String?): String? = null
 }

@@ -29,6 +29,7 @@ import android.widget.ImageView
 import android.content.Intent
 import com.phoneagent.MainActivity
 import com.phoneagent.R
+import com.phoneagent.data.Settings
 import com.phoneagent.voice.VoiceInput
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -75,6 +76,8 @@ class OverlayManager(
 
     fun showBubble() {
         bubbleWanted = true
+        // Dragged onto the ✕: stays hidden until Phone Agent is opened again.
+        if (prefs.getBoolean("bubble_hidden", false)) return
         if (bubble != null || hostVisible || status != null) return
         val size = dp(52)
         val v = TextView(context).apply {
@@ -93,16 +96,82 @@ class OverlayManager(
             x = if (onLeft) dp(EDGE_GAP) else screenWidth() - size - dp(EDGE_GAP)
             y = prefs.getInt("bubble_y", dp(360))
         }
-        makeDraggable(v, lp, onLongPress = { showInput(listen = true) }) { showInput() }
+        makeDraggable(v, lp, onLongPress = { showInput(listen = true) }, onDrag = { dragging, over ->
+            if (dragging) showDismissTarget(over) else hideDismissTarget()
+        }, isOverDismiss = { overDismissTarget(lp, size) }, onDismiss = { dismissBubble() }) { showInput() }
         add(v, lp)
         bubble = v
     }
 
-    private fun hideBubble() { hide(bubble); bubble = null }
+    private fun hideBubble() { hide(bubble); bubble = null; hideDismissTarget() }
+
+    /** The user dropped the bubble on the ✕. Opening the app brings it back. */
+    private fun dismissBubble() {
+        prefs.edit().putBoolean("bubble_hidden", true).apply()
+        hideBubble()
+    }
+
+    // ---- drag-to-dismiss target ----------------------------------------------------------------
+
+    private var dismissTarget: View? = null
+    private var dismissCircle: View? = null
+    private val dismissSize get() = dp(64)
+    private val dismissBottom get() = dp(56)
+
+    private fun showDismissTarget(over: Boolean) {
+        if (dismissTarget == null) {
+            val circle = TextView(context).apply {
+                text = "✕"; textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xCC202124.toInt()) }
+                elevation = dp(8).toFloat()
+            }
+            val label = TextView(context).apply {
+                text = "Drop to hide · open the app to bring it back"
+                textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                setShadowLayer(dp(3).toFloat(), 0f, 0f, Color.BLACK)
+            }
+            val box = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(circle, LinearLayout.LayoutParams(dismissSize, dismissSize))
+                addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(8) })
+            }
+            val lp = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, focusable = false).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                // Circle bottom sits dismissBottom above the screen edge; the label hangs below it.
+                y = dismissBottom - dp(8) - dp(18)
+                flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
+            add(box, lp)
+            box.alpha = 0f; box.translationY = dp(24).toFloat()
+            box.animate().alpha(1f).translationY(0f).setDuration(160).start()
+            dismissTarget = box; dismissCircle = circle
+        }
+        dismissCircle?.let { c ->
+            val scale = if (over) 1.25f else 1f
+            if (c.scaleX != scale) {
+                c.animate().scaleX(scale).scaleY(scale).setDuration(100).start()
+                (c.background as GradientDrawable).setColor(if (over) DANGER else 0xCC202124.toInt())
+                if (over) c.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            }
+        }
+    }
+
+    private fun hideDismissTarget() { hide(dismissTarget); dismissTarget = null; dismissCircle = null }
+
+    /** Whether the bubble's center is within reach of the ✕ at the bottom center. */
+    private fun overDismissTarget(lp: WindowManager.LayoutParams, size: Int): Boolean {
+        val bounds = wm.currentWindowMetrics.bounds
+        val cx = lp.x + size / 2f; val cy = lp.y + size / 2f
+        val tx = bounds.width() / 2f; val ty = bounds.height() - dismissBottom - dismissSize / 2f
+        return kotlin.math.hypot(cx - tx, cy - ty) < dp(90)
+    }
 
     /** Hide the bubble while Phone Agent's own screen is in front. */
     fun setHostVisible(visible: Boolean) {
         hostVisible = visible
+        if (visible) prefs.edit().putBoolean("bubble_hidden", false).apply()
         // The app shows its own running card with Stop, so the frame would only cover it.
         setFrameShown(!visible)
         if (visible) hideBubble() else if (bubbleWanted && status == null) showBubble()
@@ -204,6 +273,15 @@ class OverlayManager(
         val suggestions = (RecentTasks.get(context) + RecentTasks.EXAMPLES).distinctBy { it.lowercase() }.take(6)
         val chips = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
+            // Mic language: tap to cycle Auto → Español → English.
+            val settings = Settings(context)
+            lateinit var langChip: TextView
+            langChip = chip("🌐 " + VoiceInput.label(settings.voiceLanguage)) {
+                settings.voiceLanguage = VoiceInput.next(settings.voiceLanguage)
+                langChip.text = "🌐 " + VoiceInput.label(settings.voiceLanguage)
+            }.apply { contentDescription = "Voice language: " + VoiceInput.label(settings.voiceLanguage) }
+            addView(langChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { marginEnd = dp(8) })
             suggestions.forEach { s ->
                 addView(chip(s) { field.setText(s); field.setSelection(s.length) },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -672,6 +750,9 @@ class OverlayManager(
         v: View,
         lp: WindowManager.LayoutParams,
         onLongPress: () -> Unit,
+        onDrag: (dragging: Boolean, overDismiss: Boolean) -> Unit = { _, _ -> },
+        isOverDismiss: () -> Boolean = { false },
+        onDismiss: () -> Unit = {},
         onClick: () -> Unit,
     ) {
         var startX = 0; var startY = 0; var downX = 0f; var downY = 0f; var moved = false; var longFired = false
@@ -691,13 +772,18 @@ class OverlayManager(
                     if (moved) {
                         lp.x = startX + dx.toInt(); lp.y = startY + dy.toInt()
                         runCatching { wm.updateViewLayout(v, lp) }
+                        onDrag(true, isOverDismiss())
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.removeCallbacks(longPress)
                     v.animate().scaleX(1f).scaleY(1f).setDuration(80).start()
-                    if (moved) snapToEdge(v, lp)
+                    if (moved) {
+                        val drop = e.actionMasked == MotionEvent.ACTION_UP && isOverDismiss()
+                        onDrag(false, false)
+                        if (drop) onDismiss() else snapToEdge(v, lp)
+                    }
                     else if (!longFired && e.actionMasked == MotionEvent.ACTION_UP) onClick()
                     true
                 }

@@ -105,6 +105,12 @@ class AgentTools(
                 val answer = ui.ask(a.str("question"))
                 ToolOutcome(if (answer.isNullOrBlank()) "The user did not answer." else "User answered: $answer")
             }
+            "speak" -> {
+                val text = a.str("text")
+                val error = ui.speak(text, a.strOrNull("language"))
+                if (error != null) ToolOutcome("Error: $error", isError = true)
+                else ToolOutcome("Said out loud: \"$text\"")
+            }
             "confirm_action" -> {
                 val description = a.str("description")
                 if (!askBeforeSocial && isSocialAction(description)) {
@@ -266,6 +272,7 @@ class AgentTools(
                 "read_screen" -> "Reading the screen"
                 "list_apps" -> "Checking installed apps"
                 "ask_user" -> "Asking you a question"
+                "speak" -> "Speaking: “${a.strOrNull("text").orEmpty().take(40)}”"
                 "confirm_action" -> "Waiting for your approval"
                 "done" -> "Finishing"
                 else -> call.name
@@ -312,6 +319,11 @@ class AgentTools(
             ToolDef("take_screenshot", "Return a screenshot of the screen. Use when the element list does not show what you need (images, games, web content)."),
             ToolDef("ask_user", "Ask the user a question when the task is ambiguous or you need information only they have. Returns their answer.",
                 mapOf("question" to mapOf("type" to "string")), listOf("question")),
+            ToolDef("speak", "Say text out loud to the user with the phone's text-to-speech, and wait until it has been said. Use it whenever the task asks you to tell, say, announce, read aloud or let the user know something (e.g. \"when you finish tell me…\", \"avísame cuando termines\"). Write the text in the language of the task.",
+                mapOf(
+                    "text" to mapOf("type" to "string", "description" to "What to say, short and natural, as you would say it out loud."),
+                    "language" to mapOf("type" to "string", "description" to "BCP-47 language tag of the text, e.g. \"es-MX\" or \"en-US\"."),
+                ), listOf("text")),
             ToolDef("confirm_action", "Ask the user to approve an irreversible action (sending a message, paying, buying, deleting, posting) right before doing it. Describe exactly what will happen, e.g. \"Send 'Running late' to Ana on WhatsApp\".",
                 mapOf("description" to mapOf("type" to "string")), listOf("description")),
             ToolDef("done", "End the task. Call this when the task is complete, impossible, or the user denied a required action.",

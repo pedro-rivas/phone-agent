@@ -4,10 +4,13 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.phoneagent.data.Settings
+import java.util.Locale
 
 /**
  * Thin wrapper over Android's SpeechRecognizer for dictating a task. Must be used on the main
@@ -67,6 +70,7 @@ class VoiceInput(private val context: Context, private val listener: Listener) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            applyLanguage(this, Settings(context).voiceLanguage)
         }
         recognizer = r
         r.startListening(intent)
@@ -91,6 +95,44 @@ class VoiceInput(private val context: Context, private val listener: Listener) {
         b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
 
     companion object {
+        /** Mic language options, cycled by the language chip. */
+        val LANGUAGES = listOf(AUTO, "es-MX", "en-US")
+        const val AUTO = "auto"
+        private val DETECT = arrayListOf("en-US", "es-MX")
+
+        fun label(language: String): String = when {
+            language == AUTO -> "Auto"
+            language.startsWith("es") -> "Español"
+            language.startsWith("en") -> "English"
+            else -> language
+        }
+
+        fun next(language: String): String = LANGUAGES[(LANGUAGES.indexOf(language) + 1) % LANGUAGES.size]
+
+        /**
+         * Without a language the recognizer only uses the phone's language, so Spanish came out
+         * as English words. A fixed language is forced; auto lets it detect English or Spanish.
+         */
+        internal fun applyLanguage(intent: Intent, language: String) {
+            if (language != AUTO) {
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language)
+                intent.putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
+                return
+            }
+            val phone = Locale.getDefault().toLanguageTag()
+            val primary = DETECT.firstOrNull { it.take(2) == phone.take(2) } ?: DETECT.first()
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, primary)
+            // Google's recognizer listens for these languages too.
+            intent.putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", DETECT.filter { it != primary }.toTypedArray())
+            if (Build.VERSION.SDK_INT >= 34) {
+                intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, DETECT)
+                intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, DETECT)
+            }
+        }
+
         const val NEED_PERMISSION = "Allow microphone access to speak tasks."
         const val NO_MATCH = "I didn't catch that. Tap the mic and try again."
 
