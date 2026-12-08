@@ -26,8 +26,11 @@ class AgentLoop(
             currentCoroutineContext().ensureActive()
             ui.onStep(step, THINKING)
             val turn = model.next(input)
-            turn.usage?.let { log("usage in=${it.input} out=${it.output} cache_read=${it.cacheRead} cache_write=${it.cacheWrite}") }
-            if (turn.text.isNotBlank()) log("Claude: ${turn.text}")
+            turn.usage?.let {
+                log("usage in=${it.input} out=${it.output} cache_read=${it.cacheRead} cache_write=${it.cacheWrite}")
+                ui.onUsage(it)
+            }
+            if (turn.text.isNotBlank()) { log("Claude: ${turn.text}"); ui.onNote(turn.text.trim()) }
 
             when {
                 turn.stop == StopKind.REFUSAL ->

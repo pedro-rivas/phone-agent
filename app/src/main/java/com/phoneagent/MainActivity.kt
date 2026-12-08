@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
             dumpScreen = ::dumpScreen,
             clearLog = RunLog::clear,
         )
+        RunHistory.init(this)
         setContent {
             val connected by AgentAccessibilityService.connected.collectAsState()
             val running by AgentAccessibilityService.running.collectAsState()

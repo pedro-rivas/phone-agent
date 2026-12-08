@@ -46,4 +46,8 @@ interface AgentUi {
     suspend fun ask(question: String): String?
     /** Says [text] out loud. Returns an error message, or null when it was spoken. */
     suspend fun speak(text: String, language: String?): String? = null
+    /** Tokens used by one model call. */
+    fun onUsage(usage: Usage) {}
+    /** Text Claude wrote alongside its actions. */
+    fun onNote(text: String) {}
 }

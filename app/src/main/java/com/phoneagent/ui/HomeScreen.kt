@@ -65,6 +65,12 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.PaddingValues
+import com.phoneagent.data.Pricing
+import com.phoneagent.data.RunEntry
+import com.phoneagent.data.RunHistory
 import com.phoneagent.data.RunRecord
 import com.phoneagent.data.RunStatus
 import android.Manifest
@@ -125,6 +131,9 @@ fun HomeScreen(s: HomeState, a: HomeActions) {
     val hasKey = s.savedKey.isNotBlank()
     val ready = s.serviceOn && hasKey
     var settingsOpen by rememberSaveable(hasKey) { mutableStateOf(!hasKey) }
+    var openRunId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    val openRun = openRunId?.let { id -> s.runs.firstOrNull { it.id == id } }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -132,24 +141,48 @@ fun HomeScreen(s: HomeState, a: HomeActions) {
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            if (openRun != null) {
+                RunDetail(openRun, canRun = ready && !s.running, back = { openRunId = null }, runAgain = a.run)
+                return@Column
+            }
             Header(ready = ready, running = s.running)
 
             if (!ready) SetupCard(s.serviceOn, hasKey, a.openAccessibility, a.openAppInfo) { settingsOpen = true }
 
             val current = s.runs.firstOrNull()?.takeIf { it.status == RunStatus.RUNNING }
-            if (s.running && current != null) RunningCard(current, a.stop)
+            if (s.running && current != null) RunningCard(current, a.stop) { openRunId = current.id }
             else Composer(enabled = ready, suggestions = s.suggestions, hint = when {
                 !s.serviceOn -> "Turn on the accessibility service to run tasks."
                 !hasKey -> "Add your API key in Settings to run tasks."
                 else -> "You can also tap the ✦ bubble from any app."
             }, run = a.run)
 
-            SectionTitle("Recent runs")
-            if (s.runs.isEmpty()) {
+            val past = s.runs.filter { it.status != RunStatus.RUNNING || !s.running }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionTitle("Recent runs", Modifier.weight(1f))
+                val total = past.mapNotNull { it.cost }.sum()
+                if (past.isNotEmpty()) Text(
+                    "${past.size} run" + (if (past.size == 1) "" else "s") +
+                        (if (total > 0) " · ${Pricing.format(total)}" else ""),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (past.isEmpty()) {
                 Text("No runs yet. Pick a suggestion above to try it out.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                s.runs.filter { it.status != RunStatus.RUNNING || !s.running }.take(8).forEach { RunCard(it) }
+                past.take(if (showAll) past.size else 5).forEach { r -> RunCard(r) { openRunId = r.id } }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (past.size > 5) TextButton(onClick = { showAll = !showAll }) {
+                        Text(if (showAll) "Show fewer" else "Show all ${past.size}")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    var confirmClear by remember { mutableStateOf(false) }
+                    TextButton(onClick = { if (confirmClear) { RunHistory.clear(); confirmClear = false } else confirmClear = true }) {
+                        Text(if (confirmClear) "Tap again to clear" else "Clear history",
+                            color = if (confirmClear) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
 
             SettingsCard(s, open = settingsOpen, toggle = { settingsOpen = !settingsOpen }, a = a)
@@ -367,7 +400,7 @@ private fun Composer(enabled: Boolean, suggestions: List<String>, hint: String, 
 }
 
 @Composable
-private fun RunningCard(run: RunRecord, stop: () -> Unit) {
+private fun RunningCard(run: RunRecord, stop: () -> Unit, open: () -> Unit) {
     val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
         1f, 0.25f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "alpha")
     AppCard(Modifier.animateContentSize()) {
@@ -383,6 +416,8 @@ private fun RunningCard(run: RunRecord, stop: () -> Unit) {
             run.steps.takeLast(3).forEach {
                 Text("•  $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            Text(runMeta(run) + "  ·  Details ›", Modifier.clickable(onClick = open),
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             Button(
                 onClick = stop, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -394,43 +429,168 @@ private fun RunningCard(run: RunRecord, stop: () -> Unit) {
 // ---- history --------------------------------------------------------------------------------
 
 @Composable
-private fun RunCard(run: RunRecord) {
-    var expanded by remember(run.id) { mutableStateOf(false) }
-    val (label, color) = when (run.status) {
-        RunStatus.DONE -> "Done" to Success
-        RunStatus.FAILED -> "Not completed" to MaterialTheme.colorScheme.error
-        RunStatus.STOPPED -> "Stopped" to MaterialTheme.colorScheme.onSurfaceVariant
-        RunStatus.RUNNING -> "Running" to MaterialTheme.colorScheme.primary
-    }
-    AppCard(Modifier.animateContentSize().clickable(enabled = run.steps.isNotEmpty()) { expanded = !expanded }) {
+private fun RunCard(run: RunRecord, open: () -> Unit) {
+    AppCard(Modifier.clickable(onClick = open)) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusBadge(label, color)
+                RunStatusBadge(run.status)
                 Spacer(Modifier.weight(1f))
                 Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(run.startedAt)),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(run.task, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             if (run.summary.isNotBlank()) Text(run.summary, style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (run.steps.isNotEmpty()) {
-                Text(
-                    (if (expanded) "Hide steps" else "Show ${run.steps.size} step" + if (run.steps.size == 1) "" else "s") +
-                        if (expanded) "  ▴" else "  ▾",
-                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-                )
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(runMeta(run), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Details ›", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }
-            AnimatedVisibility(expanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    run.steps.forEachIndexed { i, st ->
-                        Row {
-                            Text("${i + 1}.", Modifier.width(26.dp), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(st, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+        }
+    }
+}
+
+@Composable
+private fun RunStatusBadge(status: RunStatus) {
+    val (label, color) = when (status) {
+        RunStatus.DONE -> "Done" to Success
+        RunStatus.FAILED -> "Not completed" to MaterialTheme.colorScheme.error
+        RunStatus.STOPPED -> "Stopped" to MaterialTheme.colorScheme.onSurfaceVariant
+        RunStatus.RUNNING -> "Running" to MaterialTheme.colorScheme.primary
+    }
+    StatusBadge(label, color)
+}
+
+private fun runMeta(run: RunRecord): String = buildList {
+    val actions = run.entries.count { it.kind == RunEntry.Kind.ACTION }
+    add("$actions step" + if (actions == 1) "" else "s")
+    if (run.totalTokens > 0) add(Pricing.tokens(run.totalTokens) + " tokens")
+    run.cost?.let { add(Pricing.format(it)) }
+}.joinToString(" · ")
+
+private fun duration(run: RunRecord): String? {
+    if (run.endedAt <= 0) return null
+    val s = ((run.endedAt - run.startedAt) / 1000).coerceAtLeast(0)
+    return if (s < 60) "${s}s" else "${s / 60}m ${s % 60}s"
+}
+
+/** Full view of one run: the task, the conversation and steps, and what it cost. */
+@Composable
+private fun RunDetail(run: RunRecord, canRun: Boolean, back: () -> Unit, runAgain: (String) -> Unit) {
+    BackHandler(onBack = back)
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = back, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("‹  Back", fontSize = 16.sp) }
+            Spacer(Modifier.weight(1f))
+            RunStatusBadge(run.status)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(run.task, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                listOfNotNull(
+                    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(run.startedAt)),
+                    duration(run),
+                    MODELS.firstOrNull { it.first == run.model }?.second ?: run.model.ifBlank { null },
+                    run.effort.ifBlank { null }?.let { "effort $it" },
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (run.summary.isNotBlank()) AppCard {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Result", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(run.summary, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        UsageCard(run)
+        SectionTitle("Conversation & steps")
+        if (run.entries.isEmpty()) Text("Nothing recorded for this run.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        var n = 0
+        run.entries.forEach { e ->
+            when (e.kind) {
+                RunEntry.Kind.ACTION -> { n++; ActionRow(n, e.text) }
+                RunEntry.Kind.CLAUDE -> ChatBubble("Claude", e.text, mine = false)
+                RunEntry.Kind.USER -> ChatBubble("You", e.text, mine = true)
+                RunEntry.Kind.SAID -> ChatBubble("🔊 Said out loud", e.text, mine = false)
+            }
+        }
+        if (run.status != RunStatus.RUNNING) OutlinedButton(
+            onClick = { runAgain(run.task); back() }, enabled = canRun,
+            modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(50),
+        ) { Text("Run this task again") }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun UsageCard(run: RunRecord) {
+    AppCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    Text("Estimated cost", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(run.cost?.let { Pricing.format(it) } ?: "—", style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("Tokens", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(Pricing.tokens(run.totalTokens), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            UsageRow("Input", run.inputTokens)
+            UsageRow("Output (incl. thinking)", run.outputTokens)
+            UsageRow("Cache read", run.cacheReadTokens)
+            UsageRow("Cache write", run.cacheWriteTokens)
+            UsageRow("API calls", run.apiCalls.toLong(), raw = true)
+            Text(
+                if (run.cost == null && run.totalTokens > 0) "No price on file for ${run.model}."
+                else "Estimated from published API prices; your bill is the source of truth.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun UsageRow(label: String, value: Long, raw: Boolean = false) {
+    Row {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(if (raw) value.toString() else "%,d".format(value), style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun ActionRow(n: Int, text: String) {
+    Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center) {
+            Text("$n", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(text, Modifier.padding(top = 1.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun ChatBubble(who: String, text: String, mine: Boolean) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+        Column(
+            Modifier.widthIn(max = 300.dp)
+                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp,
+                    bottomStart = if (mine) 16.dp else 4.dp, bottomEnd = if (mine) 4.dp else 16.dp))
+                .background(if (mine) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant,
+                    RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp,
+                        bottomStart = if (mine) 16.dp else 4.dp, bottomEnd = if (mine) 4.dp else 16.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(who, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold)
+            Text(text, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

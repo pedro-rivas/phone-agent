@@ -7,6 +7,7 @@ import com.phoneagent.agent.AgentLoop
 import com.phoneagent.agent.AgentUi
 import com.phoneagent.voice.Speaker
 import com.phoneagent.data.RecentTasks
+import com.phoneagent.data.RunEntry
 import com.phoneagent.data.RunHistory
 import com.phoneagent.data.RunStatus
 import com.phoneagent.agent.AgentTools
@@ -158,31 +159,36 @@ class AgentAccessibilityService : AccessibilityService() {
         }
         RunLog.add("Task: $task (model ${settings.model}, effort ${settings.effort})")
         if (autoConfirm == null) RecentTasks.add(this, task) // eval runs (autoConfirm set) aren't suggestions
-        val runId = RunHistory.start(task)
+        RunHistory.init(this)
+        val runId = RunHistory.start(task, settings.model, settings.effort)
         // Mirrors overlay updates into the run history shown in the app.
         val ui = object : AgentUi {
             override fun onStep(step: Int, description: String) {
                 overlay.onStep(step, description)
                 // Approvals and questions are recorded with their outcome below, not as "waiting".
                 val transient = description == THINKING || description == "Waiting for your approval" ||
-                    description == "Asking you a question" || description == "Finishing"
+                    description == "Asking you a question" || description == "Finishing" ||
+                    description.startsWith("Speaking:")
                 RunHistory.step(runId, description, record = !transient)
             }
             override suspend fun confirm(description: String) = (autoConfirm?.invoke(description)?.also {
                 RunLog.add("Eval auto-" + (if (it) "approved" else "denied") + ": $description")
             } ?: overlay.confirm(description)).also {
-                RunHistory.step(runId, (if (it) "You approved: " else "You denied: ") + description, record = true)
+                RunHistory.add(runId, RunEntry.Kind.USER, (if (it) "You approved: " else "You denied: ") + description)
             }
             override suspend fun ask(question: String) = (if (autoConfirm != null) {
                 RunLog.add("Eval: question left unanswered: $question"); null
             } else overlay.ask(question)).also {
-                RunHistory.step(runId, "Asked you: $question", record = true)
+                RunHistory.add(runId, RunEntry.Kind.USER, "Asked you: $question" +
+                    (if (it.isNullOrBlank()) " (no answer)" else "\nYou answered: $it"))
             }
             override suspend fun speak(text: String, language: String?): String? {
                 RunLog.add("Speaking (${language ?: "default"}): $text")
-                RunHistory.step(runId, "Said: $text", record = true)
+                RunHistory.add(runId, RunEntry.Kind.SAID, text)
                 return speaker.speak(text, language)
             }
+            override fun onUsage(usage: com.phoneagent.agent.Usage) = RunHistory.usage(runId, usage)
+            override fun onNote(text: String) = RunHistory.add(runId, RunEntry.Kind.CLAUDE, text)
         }
         tookOver = false
         runJob = scope.launch {
