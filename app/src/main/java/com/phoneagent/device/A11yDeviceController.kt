@@ -35,6 +35,13 @@ class A11yDeviceController(private val service: AgentAccessibilityService) : Dev
     override suspend fun snapshot(): ScreenSnapshot {
         ensureTargetInFront()
         val (w, h) = screenSize()
+        protectedPromptTitle()?.let { title ->
+            // Android hides permission/installer prompts' content from accessibility services.
+            val snap = ScreenSnapshot(SystemPrompts.PROTECTED, w, h, emptyList(),
+                notice = "a protected Android prompt is on screen: \"$title\". Its buttons are hidden from you.")
+            last = snap
+            return snap
+        }
         val root = targetRoot()
         val raw = root?.let { toRaw(it, 0) }
         val snap = SnapshotBuilder.build(raw, root?.packageName?.toString(), w, h)
@@ -50,6 +57,13 @@ class A11yDeviceController(private val service: AgentAccessibilityService) : Dev
             delay(100)
         }
     }
+
+    /** Title of the active app window if Android hides its content from us (a protected prompt). */
+    fun protectedPromptTitle(): String? = runCatching {
+        service.windows.firstOrNull {
+            it.isActive && it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root == null
+        }?.let { it.title?.toString() ?: "" }
+    }.getOrNull()
 
     /** The window the agent should act on: the active app window, never our own UI. */
     private fun targetRoot(): AccessibilityNodeInfo? {

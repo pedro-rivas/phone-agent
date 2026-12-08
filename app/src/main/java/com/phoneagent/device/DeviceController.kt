@@ -66,3 +66,27 @@ object AppMatcher {
 
     private fun normalize(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), "").trim()
 }
+
+/**
+ * Android's own prompts (runtime permissions, app installer). They ignore taps while another
+ * app's window covers them (tap-jacking protection), and they're the user's decision by default.
+ */
+object SystemPrompts {
+    val PACKAGES = setOf(
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+        "com.google.android.packageinstaller",
+        "com.android.packageinstaller",
+    )
+
+    /** Package name the snapshot uses when Android hides a prompt's content from accessibility. */
+    const val PROTECTED = "android.protected-prompt"
+
+    fun isSystemPrompt(packageName: String?) =
+        packageName != null && (packageName in PACKAGES || packageName == PROTECTED)
+
+    const val NOTE = "Note: an Android system prompt (a permission request or app installer) is on screen. " +
+        "Android hides it from you, and it is the user's decision. Call wait (e.g. 15000 ms) until it " +
+        "disappears, then continue the task; the user has been asked to answer it. If it is still " +
+        "there after about a minute, finish with done and say the prompt needs their answer."
+}

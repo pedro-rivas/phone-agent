@@ -62,6 +62,20 @@ class AgentAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.packageName?.toString() != packageName) lastEventAt = SystemClock.uptimeMillis()
+        val type = event?.eventType ?: return
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            checkSystemPrompt()
+        }
+    }
+
+    /** Step the frame aside while an Android permission/installer prompt is on screen. */
+    private fun checkSystemPrompt() {
+        if (!::overlay.isInitialized) return
+        val showing = runCatching {
+            windows.any { com.phoneagent.device.SystemPrompts.isSystemPrompt(it.root?.packageName?.toString()) } ||
+                (::controller.isInitialized && controller.protectedPromptTitle() != null)
+        }.getOrDefault(false)
+        overlay.setSystemPrompt(showing)
     }
 
     override fun onInterrupt() {}
@@ -93,7 +107,12 @@ class AgentAccessibilityService : AccessibilityService() {
             override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
                 val pending = goAsync()
                 scope.launch {
-                    try { RunLog.add("Screen dump:\n" + controller.snapshot().render()) } finally { pending.finish() }
+                    try {
+                        val wins = windows.joinToString("\n") {
+                            "  window type=${it.type} title=${it.title} active=${it.isActive} root=${it.root?.packageName}"
+                        }
+                        RunLog.add("Screen dump:\n" + controller.snapshot().render() + "\nWindows:\n" + wins)
+                    } finally { pending.finish() }
                 }
             }
         }

@@ -72,6 +72,8 @@ data class ScreenSnapshot(
     val screenHeight: Int,
     val elements: List<UiElement>,
     val truncated: Boolean = false,
+    /** Something the agent must know that isn't in the element list (e.g. a protected prompt). */
+    val notice: String? = null,
 ) {
     fun element(id: Int): UiElement? = elements.firstOrNull { it.id == id }
 
@@ -88,6 +90,7 @@ data class ScreenSnapshot(
         append(" | ").append(elements.size).append(" elements")
         if (truncated) append(" (truncated)")
         append('\n')
+        notice?.let { append("NOTICE: ").append(it).append('\n') }
         if (elements.isEmpty()) {
             append("(no accessible elements on screen; use take_screenshot and tap_xy)")
             return@buildString

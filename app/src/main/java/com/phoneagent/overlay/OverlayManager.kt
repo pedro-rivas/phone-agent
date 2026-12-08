@@ -365,7 +365,8 @@ class OverlayManager(
         statusTask = task
         statusSteps = steps
         statusSheet = sheet
-        if (hostVisible) setFrameShown(false)
+        if (hostVisible || systemPrompt) setFrameShown(false)
+        if (systemPrompt) showPromptPill()
         root.alpha = 0f
         root.animate().alpha(1f).setDuration(200).start()
     }
@@ -418,15 +419,61 @@ class OverlayManager(
         runCatching { wm.updateViewLayout(v, lp) }
     }
 
+    private var systemPrompt = false
+    private var promptPill: View? = null
+
+    /**
+     * Android's permission and installer prompts ignore taps while any other window covers them
+     * (tap-jacking protection). While one is up, take the frame and sheet off the screen entirely
+     * and show only a small pill at the very top, away from the prompt's buttons.
+     */
+    fun setSystemPrompt(showing: Boolean) {
+        if (showing == systemPrompt) return
+        systemPrompt = showing
+        if (status == null) return
+        if (showing) {
+            setFrameShown(false)
+            showPromptPill()
+        } else {
+            hide(promptPill); promptPill = null
+            setFrameShown(!hostVisible)
+        }
+    }
+
+    private fun showPromptPill() {
+        if (promptPill != null) return
+        val pill = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.parseColor("#F21F1E1D"), dp(20))
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            addView(View(context).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ACCENT) }
+            }, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(8) })
+            addView(TextView(context).apply {
+                text = "Phone Agent paused · answer the prompt"
+                textSize = 13f; setTextColor(Color.WHITE)
+            })
+        }
+        val lp = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, focusable = false).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(4)
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        }
+        add(pill, lp)
+        promptPill = pill
+    }
+
     /** Hide the frame for a moment so the agent's own screenshots show only the app. */
     fun setHiddenForCapture(hidden: Boolean) {
-        status?.visibility = if (hidden || hostVisible) View.INVISIBLE else View.VISIBLE
+        status?.visibility = if (hidden || hostVisible || systemPrompt) View.INVISIBLE else View.VISIBLE
     }
 
     private fun hideStatus() {
         statusPulse?.cancel(); statusPulse = null
         statusSheet?.removeCallbacks(restoreTask)
         hide(status); status = null; statusTitle = null; statusTask = null; statusSteps = null; statusSheet = null
+        hide(promptPill); promptPill = null
     }
 
     // ---- result toast ----------------------------------------------------------------------
@@ -576,7 +623,7 @@ class OverlayManager(
 
     fun dismissCard() {
         hide(card); card = null
-        status?.let { if (!hostVisible) setWindowTouchable(it, true) }
+        status?.let { if (!hostVisible && !systemPrompt) setWindowTouchable(it, true) }
     }
 
     // ---- window plumbing -------------------------------------------------------------------
@@ -584,7 +631,8 @@ class OverlayManager(
     /** Makes every overlay window ignore touches while the agent dispatches a gesture. */
     fun setTouchable(touchable: Boolean) {
         for ((v, lp) in attached) {
-            if (touchable && v === status && (hostVisible || card != null)) continue
+            if (touchable && v === status && (hostVisible || card != null || systemPrompt)) continue
+            if (v === promptPill) continue
             lp.flags = if (touchable) lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             else lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             runCatching { wm.updateViewLayout(v, lp) }

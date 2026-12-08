@@ -44,6 +44,8 @@ object SystemPrompt {
         - Never type passwords, card numbers or one-time codes. Use ask_user so the user does it.
         - Do not change security settings, accounts or permissions unless the task explicitly asks
           (creating a YouTube channel to comment or reply is covered above).
+        - Android permission prompts ("Allow X to record audio?") and app install prompts are the
+          user's decision: wait for them to answer, unless the task explicitly says to allow it.
         - If the task is unclear or needs information only the user has, use ask_user.
 
         Keep any text you write between actions to one short sentence.

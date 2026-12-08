@@ -4,6 +4,7 @@ import com.phoneagent.device.DeviceController
 import com.phoneagent.device.GlobalKey
 import com.phoneagent.device.ScreenSnapshot
 import com.phoneagent.device.ScrollDirection
+import com.phoneagent.device.SystemPrompts
 import com.phoneagent.device.ToolException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -150,7 +151,8 @@ class AgentTools(
         device.waitForIdle()
         val snap = device.snapshot()
         lastSnapshot = snap
-        val text = "$message\n\n${snap.render()}"
+        val text = "$message\n\n${snap.render()}" +
+            if (SystemPrompts.isSystemPrompt(snap.packageName)) "\n\n${SystemPrompts.NOTE}" else ""
         if (!snap.isSparse) return ToolOutcome(text)
         val shot = device.screenshot() ?: return ToolOutcome(text)
         return ToolOutcome(
@@ -165,7 +167,8 @@ class AgentTools(
         device.waitForIdle()
         val snap = device.snapshot()
         lastSnapshot = snap
-        return snap.render()
+        return snap.render() +
+            if (SystemPrompts.isSystemPrompt(snap.packageName)) "\n\n${SystemPrompts.NOTE}" else ""
     }
 
     private fun screenshotNote(iw: Int, ih: Int, sw: Int, sh: Int): String {
