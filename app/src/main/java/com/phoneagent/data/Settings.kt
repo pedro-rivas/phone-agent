@@ -27,6 +27,11 @@ class Settings(context: Context) {
         get() = prefs.getString("effort", null) ?: ClaudeAgentModel.DEFAULT_EFFORT
         set(value) { prefs.edit().putString("effort", value).apply() }
 
+    /** On by default: the agent answers Android permission prompts itself (screenshot + tap). */
+    var answerSystemPrompts: Boolean
+        get() = prefs.getBoolean("answer_system_prompts", true)
+        set(value) { prefs.edit().putBoolean("answer_system_prompts", value).apply() }
+
     /** Off by default: likes, subscribes, comments and replies happen without asking. */
     var askBeforeSocial: Boolean
         get() = prefs.getBoolean("ask_before_social", false)

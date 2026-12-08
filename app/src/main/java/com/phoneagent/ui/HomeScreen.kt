@@ -92,6 +92,7 @@ data class HomeState(
     val model: String,
     val effort: String,
     val askBeforeSocial: Boolean = false,
+    val answerSystemPrompts: Boolean = true,
     val suggestions: List<String>,
     val runs: List<RunRecord>,
     val log: List<String>,
@@ -104,6 +105,7 @@ class HomeActions(
     val stop: () -> Unit,
     val save: (key: String, model: String, effort: String) -> Unit,
     val setAskBeforeSocial: (Boolean) -> Unit = {},
+    val setAnswerSystemPrompts: (Boolean) -> Unit = {},
     val test: suspend (key: String, model: String) -> String,
     val dumpScreen: () -> Unit,
     val clearLog: () -> Unit,
@@ -469,6 +471,18 @@ private fun SettingsCard(s: HomeState, open: Boolean, toggle: () -> Unit, a: Hom
                     }
                     Spacer(Modifier.width(12.dp))
                     Switch(checked = s.askBeforeSocial, onCheckedChange = a.setAskBeforeSocial)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Answer permission prompts for me", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            if (s.answerSystemPrompts) "Phone Agent allows what a task needs (e.g. the microphone) and denies the rest."
+                            else "Phone Agent pauses and waits for you to answer Android's permission prompts.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = s.answerSystemPrompts, onCheckedChange = a.setAnswerSystemPrompts)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = { a.save(key, model, effort); saved = true }, enabled = dirty,

@@ -61,6 +61,11 @@ class MainActivity : ComponentActivity() {
                 settingsVersion.intValue++
                 RunLog.add("Ask before social actions: $on")
             },
+            setAnswerSystemPrompts = { on ->
+                settings.answerSystemPrompts = on
+                settingsVersion.intValue++
+                RunLog.add("Answer permission prompts: $on")
+            },
             test = { key, model ->
                 runCatching { ClaudeAgentModel.ping(key, model) }
                     .getOrElse { "Failed: ${it.message ?: it.javaClass.simpleName}" }
@@ -85,6 +90,7 @@ class MainActivity : ComponentActivity() {
                         serviceOn = connected, running = running,
                         savedKey = stored.first, model = stored.second, effort = stored.third,
                         askBeforeSocial = remember(version) { settings.askBeforeSocial },
+                        answerSystemPrompts = remember(version) { settings.answerSystemPrompts },
                         suggestions = suggestions, runs = runs, log = log, debug = BuildConfig.DEBUG,
                     ),
                     actions,

@@ -37,7 +37,11 @@ class AgentTools(
     private val ui: AgentUi,
     /** Off by default: likes, subscribes, comments and replies happen without asking. */
     private val askBeforeSocial: Boolean = false,
+    /** On: the agent answers Android permission prompts itself; off: it waits for the user. */
+    private val answerSystemPrompts: Boolean = true,
 ) {
+    private val promptNote get() = if (answerSystemPrompts) SystemPrompts.NOTE_AGENT else SystemPrompts.NOTE
+
     var lastSnapshot: ScreenSnapshot? = null
         private set
 
@@ -152,7 +156,7 @@ class AgentTools(
         val snap = device.snapshot()
         lastSnapshot = snap
         val text = "$message\n\n${snap.render()}" +
-            if (SystemPrompts.isSystemPrompt(snap.packageName)) "\n\n${SystemPrompts.NOTE}" else ""
+            if (SystemPrompts.isSystemPrompt(snap.packageName)) "\n\n$promptNote" else ""
         if (!snap.isSparse) return ToolOutcome(text)
         val shot = device.screenshot() ?: return ToolOutcome(text)
         return ToolOutcome(
@@ -168,7 +172,7 @@ class AgentTools(
         val snap = device.snapshot()
         lastSnapshot = snap
         return snap.render() +
-            if (SystemPrompts.isSystemPrompt(snap.packageName)) "\n\n${SystemPrompts.NOTE}" else ""
+            if (SystemPrompts.isSystemPrompt(snap.packageName)) "\n\n$promptNote" else ""
     }
 
     private fun screenshotNote(iw: Int, ih: Int, sw: Int, sh: Int): String {

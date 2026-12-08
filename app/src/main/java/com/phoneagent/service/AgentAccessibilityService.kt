@@ -183,8 +183,10 @@ class AgentAccessibilityService : AccessibilityService() {
             overlay.startRun(task)
             try {
                 val ask = settings.askBeforeSocial
-                val tools = AgentTools(controller, ui, askBeforeSocial = ask)
-                val model = ClaudeAgentModel(key, settings.model, settings.effort, AgentTools.DEFINITIONS, SystemPrompt.text(ask))
+                val answer = settings.answerSystemPrompts
+                overlay.agentAnswersPrompts = answer
+                val tools = AgentTools(controller, ui, askBeforeSocial = ask, answerSystemPrompts = answer)
+                val model = ClaudeAgentModel(key, settings.model, settings.effort, AgentTools.DEFINITIONS, SystemPrompt.text(ask, answer))
                 val result = AgentLoop(model, tools, ui, log = RunLog::add, logObservations = autoConfirm != null).run(task, tools.initialScreen())
                 RunLog.add((if (result.success) "Done" else "Failed") + " after ${result.steps} steps: ${result.summary}")
                 RunHistory.finish(runId, if (result.success) RunStatus.DONE else RunStatus.FAILED, result.summary)

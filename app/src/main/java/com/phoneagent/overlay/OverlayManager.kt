@@ -420,6 +420,8 @@ class OverlayManager(
     }
 
     private var systemPrompt = false
+    /** Set per run: whether the agent answers permission prompts (changes the pill's text). */
+    var agentAnswersPrompts = true
     private var promptPill: View? = null
 
     /**
@@ -451,7 +453,8 @@ class OverlayManager(
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ACCENT) }
             }, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(8) })
             addView(TextView(context).apply {
-                text = "Phone Agent paused · answer the prompt"
+                text = if (agentAnswersPrompts) "Phone Agent is answering a system prompt"
+                else "Phone Agent paused · answer the prompt"
                 textSize = 13f; setTextColor(Color.WHITE)
             })
         }

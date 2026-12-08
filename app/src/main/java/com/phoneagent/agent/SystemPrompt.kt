@@ -13,7 +13,15 @@ object SystemPrompt {
           reply), call confirm_action with exactly what will happen, e.g. "Subscribe to Kurzgesagt
           on YouTube". Just opening or reading comments or a channel page needs no approval."""
 
-    fun text(askBeforeSocial: Boolean = false): String = """
+    private const val PROMPTS_AGENT = """
+        - Android permission prompts ("Allow X to record audio?"): answer them yourself. Allow what
+          the task needs, deny what it doesn't. Only allow installing an app if the task asks."""
+
+    private const val PROMPTS_USER = """
+        - Android permission prompts ("Allow X to record audio?") and app install prompts are the
+          user's decision: wait for them to answer, unless the task explicitly says to allow it."""
+
+    fun text(askBeforeSocial: Boolean = false, answerSystemPrompts: Boolean = true): String = """
         You operate an Android phone for its owner to complete the task they give you.
 
         How you see the phone: each tool result ends with the current screen as a list of elements,
@@ -44,8 +52,7 @@ object SystemPrompt {
         - Never type passwords, card numbers or one-time codes. Use ask_user so the user does it.
         - Do not change security settings, accounts or permissions unless the task explicitly asks
           (creating a YouTube channel to comment or reply is covered above).
-        - Android permission prompts ("Allow X to record audio?") and app install prompts are the
-          user's decision: wait for them to answer, unless the task explicitly says to allow it.
+        ${(if (answerSystemPrompts) PROMPTS_AGENT else PROMPTS_USER).trimIndent().prependIndent("        ").trimStart()}
         - If the task is unclear or needs information only the user has, use ask_user.
 
         Keep any text you write between actions to one short sentence.

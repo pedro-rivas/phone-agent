@@ -85,6 +85,12 @@ object SystemPrompts {
     fun isSystemPrompt(packageName: String?) =
         packageName != null && (packageName in PACKAGES || packageName == PROTECTED)
 
+    const val NOTE_AGENT = "Note: an Android system prompt (a permission request or app installer) is on screen. " +
+        "Its buttons are not in the element list, so call take_screenshot, read the buttons, and tap the " +
+        "right one with tap_xy (screen pixels). For a permission the task needs, choose \"While using " +
+        "the app\" (or \"Only this time\" if that's the only allow option); if the task doesn't need it, " +
+        "choose \"Don't allow\". Only allow installing an app if the task asks for it. Then continue."
+
     const val NOTE = "Note: an Android system prompt (a permission request or app installer) is on screen. " +
         "Android hides it from you, and it is the user's decision. Call wait (e.g. 15000 ms) until it " +
         "disappears, then continue the task; the user has been asked to answer it. If it is still " +
