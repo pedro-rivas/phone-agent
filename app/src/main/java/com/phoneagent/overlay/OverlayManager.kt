@@ -1,0 +1,572 @@
+package com.phoneagent.overlay
+
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.InputType
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.phoneagent.agent.AgentUi
+import com.phoneagent.agent.RunResult
+import com.phoneagent.data.RecentTasks
+import com.phoneagent.data.RunLog
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.math.abs
+
+/**
+ * Floating UI drawn with TYPE_ACCESSIBILITY_OVERLAY windows (no "draw over other apps"
+ * permission needed): a bubble to start tasks, a status pill with Stop while running, a
+ * dialog for approvals and questions, and a result toast. All methods run on the main thread.
+ */
+class OverlayManager(
+    private val context: Context,
+    private val onRun: (String) -> Boolean,
+    private val onStop: () -> Unit,
+) : AgentUi {
+
+    private val wm = context.getSystemService(WindowManager::class.java)
+    private val prefs = context.getSharedPreferences("overlay", Context.MODE_PRIVATE)
+    private val attached = LinkedHashMap<View, WindowManager.LayoutParams>()
+
+    private var bubble: View? = null
+    private var bubbleWanted = true
+    private var hostVisible = false
+    private var input: View? = null
+    private var status: View? = null
+    private var statusText: TextView? = null
+    private var statusPulse: ObjectAnimator? = null
+    private var card: View? = null
+    private var toast: View? = null
+
+    private val c get() = Palette.of(context)
+
+    // ---- bubble ----------------------------------------------------------------------------
+
+    fun showBubble() {
+        bubbleWanted = true
+        if (bubble != null || hostVisible || status != null) return
+        val size = dp(52)
+        val v = TextView(context).apply {
+            text = "✦"
+            setTextColor(Color.WHITE)
+            textSize = 22f
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ACCENT) }
+            elevation = dp(6).toFloat()
+            alpha = 0.94f
+            contentDescription = "Phone Agent. Tap to give a task."
+        }
+        val onLeft = prefs.getBoolean("bubble_left", false)
+        val lp = params(size, size, focusable = false).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = if (onLeft) dp(EDGE_GAP) else screenWidth() - size - dp(EDGE_GAP)
+            y = prefs.getInt("bubble_y", dp(360))
+        }
+        makeDraggable(v, lp) { showInput() }
+        add(v, lp)
+        bubble = v
+    }
+
+    private fun hideBubble() { hide(bubble); bubble = null }
+
+    /** Hide the bubble while Phone Agent's own screen is in front. */
+    fun setHostVisible(visible: Boolean) {
+        hostVisible = visible
+        // The app shows its own running card with Stop, so the pill would only cover it.
+        status?.visibility = if (visible) View.GONE else View.VISIBLE
+        if (visible) hideBubble() else if (bubbleWanted && status == null) showBubble()
+    }
+
+    // ---- task input ------------------------------------------------------------------------
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showInput() {
+        if (input != null) return
+        hideBubble()
+        val field = editText("e.g. Turn on dark mode")
+        fun submit() {
+            val task = field.text.toString().trim()
+            if (task.isEmpty()) return
+            hideKeyboard(field)
+            closeInput()
+            onRun(task)
+        }
+        field.imeOptions = EditorInfo.IME_ACTION_GO
+        field.setOnEditorActionListener { _, id, e ->
+            if (id == EditorInfo.IME_ACTION_GO || e?.keyCode == KeyEvent.KEYCODE_ENTER) { submit(); true } else false
+        }
+
+        val suggestions = (RecentTasks.get(context) + RecentTasks.EXAMPLES).distinctBy { it.lowercase() }.take(6)
+        val chips = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            suggestions.forEach { s ->
+                addView(chip(s) { field.setText(s); field.setSelection(s.length) },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        .apply { marginEnd = dp(8) })
+            }
+        }
+        val panel = sheet().apply {
+            addView(header("What should I do?"))
+            addView(field, matchWrap(top = 12))
+            addView(HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chips)
+            }, matchWrap(top = 12))
+            addView(actions(secondary = "Cancel" to { closeInput() }, primary = "Run" to { submit() }), matchWrap(top = 16))
+            setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE) { closeInput(); true } else false }
+        }
+        val lp = params(panelWidth(), WindowManager.LayoutParams.WRAP_CONTENT, focusable = true).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = statusBarHeight() + dp(12)
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+        }
+        add(panel, lp)
+        input = panel
+        field.requestFocus()
+        field.postDelayed({ showKeyboard(field) }, 150)
+    }
+
+    private fun closeInput() {
+        input?.let { hideKeyboardFrom(it) }
+        hide(input); input = null
+        if (status == null) showBubble()
+    }
+
+    // ---- status pill -----------------------------------------------------------------------
+
+    fun showStatus(step: Int, text: String) {
+        hideBubble()
+        if (input != null) closeInput().also { hideBubble() }
+        dismissToast()
+        if (status == null) {
+            val dot = View(context).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ACCENT) }
+            }
+            statusPulse = ObjectAnimator.ofFloat(dot, View.ALPHA, 1f, 0.25f).apply {
+                duration = 700; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE; start()
+            }
+            val label = TextView(context).apply {
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setMaxWidth(screenWidth() - dp(150))
+            }
+            val stop = TextView(context).apply {
+                this.text = "Stop"
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(dp(14), dp(6), dp(14), dp(6))
+                background = ripple(rounded(DANGER, dp(16)))
+                contentDescription = "Stop the task"
+                setOnClickListener { RunLog.add("Stop pressed"); onStop() }
+            }
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(Color.parseColor("#F21F1E1D"), dp(24))
+                elevation = dp(8).toFloat()
+                setPadding(dp(16), dp(8), dp(8), dp(8))
+                addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(10) })
+                addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { marginEnd = dp(12) })
+                addView(stop)
+            }
+            val lp = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, focusable = false).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = statusBarHeight() + dp(8)
+            }
+            add(row, lp); if (hostVisible) row.visibility = View.GONE
+            status = row
+            statusText = label
+        }
+        statusText?.text = if (step > 0) "Step $step · $text" else text
+    }
+
+    private fun hideStatus() {
+        statusPulse?.cancel(); statusPulse = null
+        hide(status); status = null; statusText = null
+    }
+
+    // ---- result toast ----------------------------------------------------------------------
+
+    fun showResult(result: RunResult) {
+        hideStatus()
+        dismissToast()
+        val stopped = result.summary.startsWith("You stopped")
+        val (glyph, color, title) = when {
+            result.success -> Triple("✓", SUCCESS, "Done")
+            stopped -> Triple("■", c.muted, "Stopped")
+            else -> Triple("!", DANGER, "Not completed")
+        }
+        val icon = TextView(context).apply {
+            text = glyph
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+        }
+        val texts = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply {
+                text = title; textSize = 15f; setTextColor(c.onSurface); setTypeface(typeface, Typeface.BOLD)
+            })
+            addView(TextView(context).apply {
+                text = result.summary; textSize = 14f; setTextColor(c.muted); maxLines = 5
+                ellipsize = TextUtils.TruncateAt.END
+                setLineSpacing(0f, 1.1f)
+            }, matchWrap(top = 2))
+        }
+        val close = TextView(context).apply {
+            text = "OK"; textSize = 14f; setTextColor(ACCENT); setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(12), dp(8), dp(4), dp(8))
+            setOnClickListener { dismissToast() }
+        }
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(c.surface, dp(20)).apply { setStroke(dp(1), c.outline) }
+            elevation = dp(10).toFloat()
+            setPadding(dp(16), dp(14), dp(12), dp(14))
+            addView(icon, LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(14) })
+            addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(close)
+            setOnClickListener { dismissToast() }
+        }
+        val lp = params(panelWidth(), WindowManager.LayoutParams.WRAP_CONTENT, focusable = false).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(40)
+        }
+        add(row, lp)
+        toast = row
+        row.alpha = 0f; row.translationY = dp(24).toFloat()
+        row.animate().alpha(1f).translationY(0f).setDuration(220).start()
+        if (result.success) row.postDelayed({ if (toast === row) dismissToast() }, 10_000)
+        showBubble()
+    }
+
+    private fun dismissToast() { hide(toast); toast = null }
+
+    // ---- approvals & questions ------------------------------------------------------------
+
+    override fun onStep(step: Int, description: String) = showStatus(step, description)
+
+    override suspend fun confirm(description: String): Boolean = suspendCancellableCoroutine { cont ->
+        val quote = TextView(context).apply {
+            text = description
+            textSize = 16f
+            setTextColor(c.onSurface)
+            setTypeface(typeface, Typeface.BOLD)
+            setLineSpacing(0f, 1.1f)
+            background = rounded(c.chip, dp(12))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        showDialog(
+            glyph = "!", glyphColor = WARNING,
+            title = "Allow this action?",
+            body = "Phone Agent paused and will only do this if you approve.",
+            content = quote,
+            secondary = "Deny" to { dismissCard(); RunLog.add("User denied: $description"); cont.resumeOnce(false) },
+            primary = "Approve" to { dismissCard(); RunLog.add("User approved: $description"); cont.resumeOnce(true) },
+        )
+        cont.invokeOnCancellation { context.mainExecutor.execute { dismissCard() } }
+    }
+
+    override suspend fun ask(question: String): String? = suspendCancellableCoroutine { cont ->
+        val field = editText("Your answer")
+        showDialog(
+            glyph = "?", glyphColor = ACCENT,
+            title = "Phone Agent needs your input",
+            body = question,
+            content = field,
+            focusable = true,
+            secondary = "Skip" to { hideKeyboard(field); dismissCard(); cont.resumeOnce(null) },
+            primary = "Send" to { val a = field.text.toString(); hideKeyboard(field); dismissCard(); cont.resumeOnce(a) },
+        )
+        cont.invokeOnCancellation { context.mainExecutor.execute { dismissCard() } }
+    }
+
+    private fun showDialog(
+        glyph: String,
+        glyphColor: Int,
+        title: String,
+        body: String,
+        content: View,
+        secondary: Pair<String, () -> Unit>,
+        primary: Pair<String, () -> Unit>,
+        focusable: Boolean = false,
+    ) {
+        dismissCard()
+        val icon = TextView(context).apply {
+            text = glyph; textSize = 20f; setTextColor(Color.WHITE); setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(glyphColor) }
+        }
+        val panel = sheet().apply {
+            addView(icon, LinearLayout.LayoutParams(dp(40), dp(40)))
+            addView(TextView(context).apply {
+                text = title; textSize = 20f; setTextColor(c.onSurface); setTypeface(typeface, Typeface.BOLD)
+            }, matchWrap(top = 14))
+            addView(TextView(context).apply {
+                text = body; textSize = 14f; setTextColor(c.muted); setLineSpacing(0f, 1.1f)
+            }, matchWrap(top = 6))
+            addView(content, matchWrap(top = 16))
+            addView(actions(secondary, primary, equal = true), matchWrap(top = 20))
+        }
+        val scrim = FrameLayout(context).apply {
+            setBackgroundColor(Color.parseColor("#80000000"))
+            addView(panel, FrameLayout.LayoutParams(panelWidth(), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            isClickable = true // block taps on the app behind while waiting
+        }
+        val lp = params(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, focusable).apply {
+            if (focusable) softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+        }
+        add(scrim, lp)
+        card = scrim
+        panel.scaleX = 0.94f; panel.scaleY = 0.94f; panel.alpha = 0f
+        panel.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(180).start()
+        (content as? EditText)?.let { f -> f.requestFocus(); f.postDelayed({ showKeyboard(f) }, 150) }
+    }
+
+    fun dismissCard() { hide(card); card = null }
+
+    // ---- window plumbing -------------------------------------------------------------------
+
+    /** Makes every overlay window ignore touches while the agent dispatches a gesture. */
+    fun setTouchable(touchable: Boolean) {
+        for ((v, lp) in attached) {
+            lp.flags = if (touchable) lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            else lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            runCatching { wm.updateViewLayout(v, lp) }
+        }
+    }
+
+    fun removeAll() {
+        statusPulse?.cancel()
+        attached.keys.toList().forEach { hide(it) }
+        bubble = null; input = null; status = null; card = null; toast = null
+    }
+
+    private fun add(v: View, lp: WindowManager.LayoutParams) {
+        runCatching { wm.addView(v, lp); attached[v] = lp }
+            .onFailure { RunLog.add("Overlay error: ${it.message}") }
+    }
+
+    private fun hide(v: View?) {
+        if (v == null) return
+        attached.remove(v)
+        runCatching { wm.removeView(v) }
+    }
+
+    private fun params(w: Int, h: Int, focusable: Boolean) = WindowManager.LayoutParams(
+        w, h,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        (if (focusable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    )
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun makeDraggable(v: View, lp: WindowManager.LayoutParams, onClick: () -> Unit) {
+        var startX = 0; var startY = 0; var downX = 0f; var downY = 0f; var moved = false
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = lp.x; startY = lp.y; downX = e.rawX; downY = e.rawY; moved = false
+                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80).start(); true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
+                    if (moved) {
+                        lp.x = startX + dx.toInt(); lp.y = startY + dy.toInt()
+                        runCatching { wm.updateViewLayout(v, lp) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(80).start()
+                    if (!moved) { if (e.actionMasked == MotionEvent.ACTION_UP) onClick() } else snapToEdge(v, lp)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    /** Snap the bubble to the nearest side so it never sits over the middle of the screen. */
+    private fun snapToEdge(v: View, lp: WindowManager.LayoutParams) {
+        val left = lp.x + v.width / 2 < screenWidth() / 2
+        val target = if (left) dp(EDGE_GAP) else screenWidth() - v.width - dp(EDGE_GAP)
+        lp.y = lp.y.coerceIn(statusBarHeight(), wm.currentWindowMetrics.bounds.height() - v.height - dp(80))
+        prefs.edit().putBoolean("bubble_left", left).putInt("bubble_y", lp.y).apply()
+        ValueAnimator.ofInt(lp.x, target).apply {
+            duration = 180
+            addUpdateListener { lp.x = it.animatedValue as Int; runCatching { wm.updateViewLayout(v, lp) } }
+            start()
+        }
+    }
+
+    // ---- view helpers ----------------------------------------------------------------------
+
+    private fun sheet() = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(c.surface, dp(24)).apply { setStroke(dp(1), c.outline) }
+        elevation = dp(12).toFloat()
+        setPadding(dp(20), dp(20), dp(20), dp(16))
+    }
+
+    private fun header(subtitle: String) = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(TextView(context).apply {
+            text = "✦"; textSize = 14f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ACCENT) }
+        }, LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(12) })
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply {
+                text = "Phone Agent"; textSize = 13f; setTextColor(c.muted); setTypeface(typeface, Typeface.BOLD)
+            })
+            addView(TextView(context).apply {
+                text = subtitle; textSize = 18f; setTextColor(c.onSurface); setTypeface(typeface, Typeface.BOLD)
+            })
+        })
+    }
+
+    private fun editText(hintText: String) = EditText(context).apply {
+        hint = hintText
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        textSize = 16f
+        setTextColor(c.onSurface)
+        setHintTextColor(c.muted)
+        background = rounded(c.chip, dp(14))
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+    }
+
+    private fun chip(label: String, onClick: () -> Unit) = TextView(context).apply {
+        text = label
+        textSize = 13f
+        setTextColor(c.onSurface)
+        maxLines = 1
+        setPadding(dp(12), dp(7), dp(12), dp(7))
+        background = ripple(rounded(c.surface, dp(16)).apply { setStroke(dp(1), c.outline) })
+        setOnClickListener { onClick() }
+    }
+
+    private fun actions(
+        secondary: Pair<String, () -> Unit>,
+        primary: Pair<String, () -> Unit>,
+        equal: Boolean = false,
+    ) = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        fun lp() = if (equal) LinearLayout.LayoutParams(0, dp(48), 1f)
+        else LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44))
+        addView(button(secondary.first, filled = false, onClick = secondary.second), lp().apply { marginEnd = dp(10) })
+        addView(button(primary.first, filled = true, onClick = primary.second), lp())
+    }
+
+    private fun button(label: String, filled: Boolean, onClick: () -> Unit) = TextView(context).apply {
+        text = label
+        textSize = 15f
+        setTypeface(typeface, Typeface.BOLD)
+        gravity = Gravity.CENTER
+        setPadding(dp(20), 0, dp(20), 0)
+        setTextColor(if (filled) Color.WHITE else c.onSurface)
+        background = ripple(
+            if (filled) rounded(ACCENT, dp(24))
+            else rounded(Color.TRANSPARENT, dp(24)).apply { setStroke(dp(1), c.outline) }
+        )
+        setOnClickListener { onClick() }
+    }
+
+    private fun matchWrap(top: Int = 0) =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { topMargin = dp(top) }
+
+    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color); cornerRadius = radius.toFloat()
+    }
+
+    private fun ripple(bg: GradientDrawable) =
+        RippleDrawable(ColorStateList.valueOf(Color.parseColor("#33000000")), bg, null)
+
+    private fun showKeyboard(v: View) =
+        context.getSystemService(InputMethodManager::class.java).showSoftInput(v, InputMethodManager.SHOW_IMPLICIT)
+
+    private fun hideKeyboard(v: View) = hideKeyboardFrom(v)
+
+    private fun hideKeyboardFrom(v: View) =
+        context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0)
+
+    private fun screenWidth() = wm.currentWindowMetrics.bounds.width()
+
+    private fun panelWidth() = minOf(screenWidth() - dp(24), dp(480))
+
+    private fun statusBarHeight(): Int {
+        val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) context.resources.getDimensionPixelSize(id) else dp(24)
+    }
+
+    private fun dp(v: Int) = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), context.resources.displayMetrics).toInt()
+
+
+    private fun <T> CancellableContinuation<T>.resumeOnce(value: T) { if (isActive) resume(value) }
+
+    private data class Palette(val surface: Int, val onSurface: Int, val muted: Int, val outline: Int, val chip: Int) {
+        companion object {
+            fun of(ctx: Context): Palette {
+                val dark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES
+                return if (dark) Palette(
+                    surface = Color.parseColor("#2B2A27"), onSurface = Color.parseColor("#F2F0EA"),
+                    muted = Color.parseColor("#A9A69E"), outline = Color.parseColor("#403E3A"),
+                    chip = Color.parseColor("#36342F"),
+                ) else Palette(
+                    surface = Color.WHITE, onSurface = Color.parseColor("#1F1E1D"),
+                    muted = Color.parseColor("#6B6963"), outline = Color.parseColor("#E6E2D8"),
+                    chip = Color.parseColor("#F4F2EC"),
+                )
+            }
+        }
+    }
+
+    companion object {
+        private const val EDGE_GAP = 8
+        val ACCENT = Color.parseColor("#D97757")
+        private val DANGER = Color.parseColor("#D14B4B")
+        private val SUCCESS = Color.parseColor("#3E9B6B")
+        private val WARNING = Color.parseColor("#E0A030")
+    }
+}
