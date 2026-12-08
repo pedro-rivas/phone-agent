@@ -56,6 +56,7 @@ class AgentAccessibilityService : AccessibilityService() {
         overlay.showBubble()
         instance = this
         _connected.value = true
+        if (com.phoneagent.BuildConfig.DEBUG) registerDebugDump()
         RunLog.add("Accessibility service connected")
     }
 
@@ -80,8 +81,36 @@ class AgentAccessibilityService : AccessibilityService() {
      * instance can be torn down after the new one connected, so only clear shared state
      * that still belongs to this instance.
      */
+    private var debugDump: android.content.BroadcastReceiver? = null
+
+    /**
+     * Debug builds only: `adb shell am broadcast -a com.phoneagent.debug.DUMP` logs the screen as
+     * the agent sees it, without bringing Phone Agent to the front (which would pause videos).
+     * Requires the DUMP permission, which only the shell and system hold.
+     */
+    private fun registerDebugDump() {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                val pending = goAsync()
+                scope.launch {
+                    try { RunLog.add("Screen dump:\n" + controller.snapshot().render()) } finally { pending.finish() }
+                }
+            }
+        }
+        registerReceiver(
+            receiver,
+            android.content.IntentFilter(DEBUG_DUMP_ACTION),
+            android.Manifest.permission.DUMP,
+            null,
+            RECEIVER_EXPORTED,
+        )
+        debugDump = receiver
+    }
+
     private fun tearDown() {
         if (destroying) return
+        debugDump?.let { runCatching { unregisterReceiver(it) } }
+        debugDump = null
         destroying = true
         scope.cancel()
         if (::overlay.isInitialized) overlay.removeAll()
@@ -175,6 +204,7 @@ class AgentAccessibilityService : AccessibilityService() {
     fun stopTask() { runJob?.cancel() }
 
     companion object {
+        const val DEBUG_DUMP_ACTION = "com.phoneagent.debug.DUMP"
         @Volatile var instance: AgentAccessibilityService? = null
             private set
         private val _connected = MutableStateFlow(false)

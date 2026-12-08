@@ -48,18 +48,21 @@ class AgentToolsTest {
     }
 
     @Test
-    fun `approval allows exactly one sensitive tap`() = runTest {
+    fun `one approval covers at most three sensitive taps`() = runTest {
         val device = FakeDevice()
         val ui = FakeUi(approve = true)
         val tools = AgentTools(device, ui)
         tools.initialScreen()
-        val c = tools.execute(call("confirm_action", "description" to "Send 'hi' to Ana"), 2)
+        val c = tools.execute(call("confirm_action", "description" to "Comment 'hi' on the video"), 2)
         assertTrue(c.text.contains("APPROVED"))
+        // e.g. open the comment box, then Send: both covered by one approval.
         assertFalse(tools.execute(call("tap", "node_id" to sendId), 3).isError)
-        assertEquals(listOf("tap 4"), device.actions)
-        // A second send needs a new approval.
-        assertTrue(tools.execute(call("tap", "node_id" to sendId), 4).isError)
-        assertEquals(listOf("Send 'hi' to Ana"), ui.confirmations)
+        assertFalse(tools.execute(call("tap", "node_id" to sendId), 4).isError)
+        assertFalse(tools.execute(call("tap", "node_id" to sendId), 5).isError)
+        // A fourth sensitive tap needs a new approval.
+        assertTrue(tools.execute(call("tap", "node_id" to sendId), 6).isError)
+        assertEquals(listOf("tap 4", "tap 4", "tap 4"), device.actions)
+        assertEquals(listOf("Comment 'hi' on the video"), ui.confirmations)
     }
 
     @Test
@@ -162,6 +165,20 @@ class AgentToolsTest {
         assertTrue(AgentTools.isSensitive("Enviar mensaje"))
         assertFalse(AgentTools.isSensitive("Sender name"))
         assertFalse(AgentTools.isSensitive("Settings"))
+        // YouTube and other public actions.
+        assertTrue(AgentTools.isSensitive("like this video along with 9,617 other people"))
+        assertTrue(AgentTools.isSensitive("Dislike this video"))
+        assertTrue(AgentTools.isSensitive("Subscribe to TUDN México."))
+        assertTrue(AgentTools.isSensitive("Comment"))
+        assertTrue(AgentTools.isSensitive("Reply"))
+        assertTrue(AgentTools.isSensitive("Send comment"))
+        // Openers that only show a box or panel don't need approval.
+        assertFalse(AgentTools.isSensitive("Comment..."))
+        assertFalse(AgentTools.isSensitive("Add a reply…"))
+        assertTrue(AgentTools.isSensitive("Install"))
+        assertFalse(AgentTools.isSensitive("Comments · 1.2K"))
+        assertFalse(AgentTools.isSensitive("Likes"))
+        assertFalse(AgentTools.isSensitive("Subscriptions"))
     }
 
     @Test

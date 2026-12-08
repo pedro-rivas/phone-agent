@@ -100,9 +100,12 @@ class AgentTools(
             "confirm_action" -> {
                 if (ui.confirm(a.str("description"))) {
                     approvedAtStep = step
-                    ToolOutcome("User APPROVED. You may now perform exactly this action.")
+                    approvalTapsLeft = APPROVAL_TAPS
+                    ToolOutcome("User APPROVED. You may now perform exactly this action " +
+                        "(the approval lasts $APPROVAL_WINDOW steps).")
                 } else {
                     approvedAtStep = NEVER
+                    approvalTapsLeft = 0
                     ToolOutcome("User DENIED this action. Do not perform it. Finish with done, or ask the user what to do instead.")
                 }
             }
@@ -117,20 +120,26 @@ class AgentTools(
 
     private var lastLabelWasSensitive = false
 
-    /** Blocks taps on elements that look irreversible unless confirm_action was just approved. */
+    /** Sensitive taps the current approval still allows (e.g. open comment box, then Send). */
+    private var approvalTapsLeft = 0
+
+    /**
+     * Blocks taps on elements that look irreversible or public (send, pay, delete, like,
+     * subscribe, comment...) unless confirm_action was approved within the last few steps.
+     */
     private fun gate(label: String?, step: Int): ToolOutcome? {
         lastLabelWasSensitive = label != null && isSensitive(label)
         if (!lastLabelWasSensitive) return null
-        if (step - approvedAtStep <= APPROVAL_WINDOW) return null
+        if (step - approvedAtStep <= APPROVAL_WINDOW && approvalTapsLeft > 0) return null
         return ToolOutcome(
-            "Blocked: \"$label\" looks like an irreversible action (send, pay, delete, post...). " +
-                "Call confirm_action describing exactly what will happen, then tap again.",
+            "Blocked: \"$label\" looks like an irreversible or public action (send, pay, delete, post, like, " +
+                "subscribe, comment, install...). Call confirm_action describing exactly what will happen, then tap again.",
             isError = true,
         )
     }
 
     private fun consumeApproval(wasSensitive: Boolean) {
-        if (wasSensitive) approvedAtStep = NEVER
+        if (wasSensitive && --approvalTapsLeft <= 0) approvedAtStep = NEVER
     }
 
     /** Wait for the UI to settle and return the new screen with the action's message. */
@@ -164,15 +173,22 @@ class AgentTools(
 
     companion object {
         private const val NEVER = -1000
-        private const val APPROVAL_WINDOW = 3
+        /** An approval lasts this many steps and covers up to [APPROVAL_TAPS] sensitive taps. */
+        private const val APPROVAL_WINDOW = 4
+        private const val APPROVAL_TAPS = 3
 
         private val SENSITIVE = Regex(
             "\\b(send|pay|buy|purchase|place order|order now|checkout|delete|remove|erase|post|publish|" +
-                "submit|transfer|uninstall|factory reset|enviar|pagar|comprar|eliminar|borrar|publicar|transferir)\\b",
+                "submit|transfer|uninstall|install|factory reset|" +
+                "like|dislike|subscribe|unsubscribe|comment|reply|follow|unfollow|" +
+                "enviar|pagar|comprar|eliminar|borrar|publicar|transferir|instalar|suscribirse|comentar|responder)\\b",
             RegexOption.IGNORE_CASE,
         )
 
-        fun isSensitive(label: String) = SENSITIVE.containsMatchIn(label)
+        /** "Comment..." / "Add a reply…" only open a box or panel; the actual post button is gated. */
+        private val OPENER = Regex("^\\s*(add a )?(comment|reply)\\s*(\\.\\.\\.|…)\\s*$", RegexOption.IGNORE_CASE)
+
+        fun isSensitive(label: String) = !OPENER.matches(label) && SENSITIVE.containsMatchIn(label)
 
         /** Short, human status line for the overlay and run history. */
         fun describe(call: ToolCall, screen: ScreenSnapshot?): String {

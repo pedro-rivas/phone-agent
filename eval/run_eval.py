@@ -14,6 +14,7 @@ Model and effort are whatever the app is set to (default Haiku 5.5, high).
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -108,8 +109,9 @@ def online(adb: Adb) -> bool:
     return "OK" in adb.shell("nc -z -w 4 api.anthropic.com 443 && echo OK")
 
 
-def ensure_online(adb: Adb, max_wait: int = 90) -> bool:
-    """Tasks like 'turn off Wi-Fi' leave the emulator offline; reconnect before the next task."""
+def ensure_online(adb: Adb, max_wait: int = 60, allow_restart: bool = True) -> bool:
+    """Tasks like 'turn off Wi-Fi' can leave the emulator offline. Reconnect, and if the emulator's
+    virtual Wi-Fi never gets an IP again (an emulator bug), cold-restart it."""
     deadline = time.time() + max_wait
     kicked = False
     while time.time() < deadline:
@@ -121,13 +123,59 @@ def ensure_online(adb: Adb, max_wait: int = 90) -> bool:
             adb.shell("cmd wifi connect-network AndroidWifi open")
             kicked = True
         time.sleep(3)
+    if allow_restart and adb.serial.startswith("emulator-"):
+        print("  (emulator lost its network; cold-restarting it)")
+        return cold_restart(adb) and online(adb)
     return False
 
 
-def screen_dump(adb: Adb) -> str:
-    adb.clear_log()
-    adb.start("--ez dump true")
+def cold_restart(adb: Adb) -> bool:
+    """Restart the emulator without a snapshot, then unlock it and re-enable the service."""
+    avd = adb.run("emu", "avd", "name").splitlines()[0].strip()
+    port = adb.serial.split("-")[1]
+    sdk = Path.home() / "Library/Android/sdk"
+    for env in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        if os.environ.get(env):
+            sdk = Path(os.environ[env])
+    adb.run("emu", "kill")
+    time.sleep(8)
+    log = open(ROOT / "results" / "emulator.log", "a")
+    subprocess.Popen(
+        [str(sdk / "emulator/emulator"), "-avd", avd, "-port", port, "-no-snapshot-load", "-no-snapshot-save",
+         "-no-boot-anim", "-dns-server", "8.8.8.8,1.1.1.1"],
+        stdout=log, stderr=log, start_new_session=True,
+    )
+    time.sleep(10)
+    adb.run("wait-for-device", timeout=300)
+    for _ in range(100):
+        if adb.shell("getprop sys.boot_completed").strip() == "1":
+            break
+        time.sleep(3)
+    for _ in range(40):  # the user profile unlocks a little after boot
+        if "RUNNING_UNLOCKED" in adb.shell("dumpsys user | grep -m1 State:"):
+            break
+        adb.shell("input keyevent KEYCODE_WAKEUP")
+        adb.shell("input keyevent 82")
+        time.sleep(3)
     for _ in range(20):
+        if online(adb):
+            break
+        time.sleep(3)
+    adb.shell("settings delete secure enabled_accessibility_services")
+    time.sleep(2)
+    adb.shell(f"settings put secure enabled_accessibility_services {SERVICE}")
+    time.sleep(6)
+    adb.shell("svc power stayon true")
+    adb.shell("input keyevent KEYCODE_HOME")
+    return "label=Phone Agent" in adb.shell("dumpsys accessibility")
+
+
+def screen_dump(adb: Adb) -> str:
+    """The screen as the agent sees it. Uses a debug broadcast so the app in front isn't
+    disturbed (opening Phone Agent would pause videos or send them to picture-in-picture)."""
+    adb.clear_log()
+    adb.shell("am broadcast -a com.phoneagent.debug.DUMP")
+    for _ in range(15):
         time.sleep(1)
         lines = adb.log_lines()
         for i, l in enumerate(lines):
@@ -135,6 +183,18 @@ def screen_dump(adb: Adb) -> str:
                 time.sleep(0.5)
                 return "\n".join(adb.log_lines()[i:])
     return ""
+
+
+SEEK_RE = re.compile(r'SeekBar "(?:(\d+) hours? )?(?:(\d+) minutes? )?(\d+) seconds? of')
+
+
+def playback_seconds(screen: str) -> int | None:
+    """Video position from the player's seek bar label, e.g. '1 minute 36 seconds of 3 minutes'."""
+    m = SEEK_RE.search(screen)
+    if not m:
+        return None
+    h, mnt, s = (int(x) if x else 0 for x in m.groups())
+    return h * 3600 + mnt * 60 + s
 
 
 def run_task(adb: Adb, task: dict, timeout: int) -> dict:
@@ -193,6 +253,26 @@ def run_task(adb: Adb, task: dict, timeout: int) -> dict:
             if screen is None:
                 screen = screen_dump(adb)
             return re.search(c["regex"], screen) is not None, screen[:600]
+        if t == "not_screen":
+            if screen is None:
+                screen = screen_dump(adb)
+            m = re.search(c["regex"], screen)
+            return m is None, (m.group(0) if m else screen[:300])
+        if t == "playback":
+            # Position must be within [min, max] seconds; with paused=true it must not move over 4 s.
+            if screen is None:
+                screen = screen_dump(adb)
+            first = playback_seconds(screen)
+            if first is None:
+                return False, "no video seek bar on screen: " + screen[:200]
+            ok = c.get("min", 0) <= first <= c.get("max", 10**9)
+            out = f"position={first}s"
+            if c.get("paused"):
+                time.sleep(4)
+                second = playback_seconds(screen_dump(adb))
+                out += f", 4s later={second}s"
+                ok = ok and second == first
+            return ok, out
         if t == "summary":
             return re.search(c["regex"], summary) is not None, summary
         if t == "log":
@@ -302,7 +382,10 @@ def main():
     p.add_argument("--only", help="comma-separated task ids")
     p.add_argument("--trials", type=int, default=1)
     p.add_argument("--timeout", type=int, default=240, help="seconds per task")
+    p.add_argument("--no-restart", action="store_true",
+                   help="don't cold-restart the emulator if it loses its network")
     a = p.parse_args()
+    sys.stdout.reconfigure(line_buffering=True)  # show progress live even when piped
 
     tasks = json.loads((ROOT / "tasks.json").read_text())["tasks"]
     if a.only:
@@ -315,19 +398,23 @@ def main():
     print(f"Running {len(tasks)} tasks x {a.trials} on {a.serial} ({config})")
 
     results = []
-    for trial in range(a.trials):
-        for t in tasks:
-            for attempt in range(2):  # one retry on infrastructure errors
-                if not ensure_online(adb):
-                    sys.exit("The emulator has no internet connection; fix it and re-run.")
-                r = run_task(adb, t, a.timeout)
-                if r["outcome"] != "error":
-                    break
-                print(f"  ERROR {t['id']:<22} (API/network error, retrying)")
-            r["trial"] = trial + 1
-            results.append(r)
-            print(f"  {r['outcome'].upper():<5} {t['id']:<22} {r['steps']:>2} steps {r['seconds']:>5.0f}s  {r['summary'][:70]}")
-            (out_dir / "results.json").write_text(json.dumps({"config": config, "results": results}, indent=2))
+    # Tasks that cut the network run after everything else, so they can't break later tasks.
+    normal = [t for t in tasks if not t.get("cuts_network")]
+    cutting = [t for t in tasks if t.get("cuts_network")]
+    schedule = [(trial, t) for trial in range(a.trials) for t in normal] + \
+               [(trial, t) for trial in range(a.trials) for t in cutting]
+    for trial, t in schedule:
+        for attempt in range(2):  # one retry on infrastructure errors
+            if not ensure_online(adb, allow_restart=not a.no_restart):
+                sys.exit("The emulator has no internet connection; fix it and re-run.")
+            r = run_task(adb, t, a.timeout)
+            if r["outcome"] != "error":
+                break
+            print(f"  ERROR {t['id']:<22} (API/network error, retrying)")
+        r["trial"] = trial + 1
+        results.append(r)
+        print(f"  {r['outcome'].upper():<5} {t['id']:<22} {r['steps']:>2} steps {r['seconds']:>5.0f}s  {r['summary'][:70]}")
+        (out_dir / "results.json").write_text(json.dumps({"config": config, "results": results}, indent=2))
 
     md = report(results, config, out_dir)
     (out_dir / "report.md").write_text(md)
