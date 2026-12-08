@@ -106,7 +106,7 @@ class AgentAccessibilityService : AccessibilityService() {
             return false
         }
         RunLog.add("Task: $task (model ${settings.model}, effort ${settings.effort})")
-        RecentTasks.add(this, task)
+        if (autoConfirm == null) RecentTasks.add(this, task) // eval runs (autoConfirm set) aren't suggestions
         val runId = RunHistory.start(task)
         // Mirrors overlay updates into the run history shown in the app.
         val ui = object : AgentUi {

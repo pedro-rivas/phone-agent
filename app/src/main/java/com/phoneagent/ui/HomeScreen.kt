@@ -66,6 +66,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneagent.data.RunRecord
 import com.phoneagent.data.RunStatus
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import com.phoneagent.R
+import com.phoneagent.voice.VoiceInput
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -236,17 +249,67 @@ private fun SetupStep(n: Int, done: Boolean, title: String, body: String, action
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Composer(enabled: Boolean, suggestions: List<String>, hint: String, run: (String) -> Unit) {
-    var task by rememberSaveable { mutableStateOf("") }
-    AppCard {
+    val taskState = rememberSaveable { mutableStateOf("") }
+    var task by taskState
+    val context = LocalContext.current
+    var listening by remember { mutableStateOf(false) }
+    val micLevel = remember { mutableFloatStateOf(0f) }
+    var heard by remember { mutableStateOf("") }
+    var voiceMsg by remember { mutableStateOf<String?>(null) }
+    val voice = remember {
+        VoiceInput(context, object : VoiceInput.Listener {
+            override fun onListening() { heard = "Listening…" }
+            override fun onLevel(level: Float) { micLevel.floatValue = level }
+            override fun onPartial(text: String) { heard = text; taskState.value = text }
+            override fun onResult(text: String) {
+                listening = false; micLevel.floatValue = 0f; taskState.value = text
+                voiceMsg = "Check the task, then tap Run task."
+            }
+            override fun onError(message: String) { listening = false; micLevel.floatValue = 0f; voiceMsg = message }
+        })
+    }
+    DisposableEffect(Unit) { onDispose { voice.cancel() } }
+    fun startVoice() { voiceMsg = null; heard = "Starting…"; listening = true; voice.start() }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startVoice() else voiceMsg = "Without microphone access you can still type tasks."
+    }
+    fun toggleVoice() = when {
+        listening -> voice.stop()
+        VoiceInput.hasPermission(context) -> startVoice()
+        else -> askMic.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    AppCard(Modifier.animateContentSize()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SectionTitle("What should I do?")
             OutlinedTextField(
                 value = task, onValueChange = { task = it },
                 modifier = Modifier.fillMaxWidth(), minLines = 2,
-                placeholder = { Text("e.g. Open Settings and turn on dark mode") },
+                placeholder = { Text("Type a task, or tap the mic and speak") },
                 shape = RoundedCornerShape(14.dp),
+                trailingIcon = {
+                    FilledIconButton(
+                        onClick = { toggleVoice() },
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = if (listening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_mic), contentDescription = if (listening) "Stop listening" else "Speak a task")
+                    }
+                },
             )
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            voiceMsg?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            AnimatedVisibility(listening) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ListeningOrb(micLevel.floatValue, Modifier.clickable { voice.stop() }, size = 168.dp)
+                    Text(heard, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+                    Text("Tap the mic to stop", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (!listening) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 suggestions.forEach { sug ->
                     SuggestionChip(
                         onClick = { task = sug },

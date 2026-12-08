@@ -1,6 +1,10 @@
 package com.phoneagent
 
+import android.Manifest
 import android.content.Intent
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import com.phoneagent.voice.VoiceInput
 import android.os.Bundle
 import android.provider.Settings as SystemSettings
 import androidx.activity.ComponentActivity
@@ -81,6 +85,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        if (savedInstanceState == null) handleMicRequest(intent)
         handleDebugIntent(intent, restored = savedInstanceState != null)
     }
 
@@ -99,7 +104,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
+        handleMicRequest(intent)
         handleDebugIntent(intent)
+    }
+
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        Toast.makeText(
+            this,
+            if (granted) "Microphone allowed. Tap the mic, or long-press the ✦ bubble, to speak a task."
+            else "Without microphone access you can still type tasks.",
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+
+    /** The overlay can't ask for permissions, so it opens the app with this extra. */
+    private fun handleMicRequest(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_REQUEST_MIC, false) != true) return
+        intent.removeExtra(EXTRA_REQUEST_MIC)
+        if (!VoiceInput.hasPermission(this)) micPermission.launch(Manifest.permission.RECORD_AUDIO)
     }
 
     /**
@@ -191,6 +214,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        const val EXTRA_REQUEST_MIC = "request_mic"
+
         /** Read by the service when it connects, so the bubble starts hidden if we're in front. */
         @Volatile var hostResumed = false
             private set

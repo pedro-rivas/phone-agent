@@ -25,6 +25,11 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.content.Intent
+import com.phoneagent.MainActivity
+import com.phoneagent.R
+import com.phoneagent.voice.VoiceInput
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.phoneagent.agent.AgentUi
@@ -77,7 +82,7 @@ class OverlayManager(
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ACCENT) }
             elevation = dp(6).toFloat()
             alpha = 0.94f
-            contentDescription = "Phone Agent. Tap to give a task."
+            contentDescription = "Phone Agent. Tap to give a task, long-press to speak it."
         }
         val onLeft = prefs.getBoolean("bubble_left", false)
         val lp = params(size, size, focusable = false).apply {
@@ -85,7 +90,7 @@ class OverlayManager(
             x = if (onLeft) dp(EDGE_GAP) else screenWidth() - size - dp(EDGE_GAP)
             y = prefs.getInt("bubble_y", dp(360))
         }
-        makeDraggable(v, lp) { showInput() }
+        makeDraggable(v, lp, onLongPress = { showInput(listen = true) }) { showInput() }
         add(v, lp)
         bubble = v
     }
@@ -102,11 +107,12 @@ class OverlayManager(
 
     // ---- task input ------------------------------------------------------------------------
 
+    /** Opens the task panel. With [listen] it starts voice input right away (bubble long-press). */
     @SuppressLint("ClickableViewAccessibility")
-    private fun showInput() {
+    private fun showInput(listen: Boolean = false) {
         if (input != null) return
         hideBubble()
-        val field = editText("e.g. Turn on dark mode")
+        val field = editText("Type or tap the mic and speak")
         fun submit() {
             val task = field.text.toString().trim()
             if (task.isEmpty()) return
@@ -119,6 +125,79 @@ class OverlayManager(
             if (id == EditorInfo.IME_ACTION_GO || e?.keyCode == KeyEvent.KEYCODE_ENTER) { submit(); true } else false
         }
 
+        // Voice: mic button, listening orb, live transcript.
+        val micButton = ImageView(context).apply {
+            setImageResource(R.drawable.ic_mic)
+            setColorFilter(Color.WHITE)
+            scaleType = ImageView.ScaleType.CENTER
+            background = ripple(GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ACCENT) })
+            contentDescription = "Speak a task"
+        }
+        val orb = ListeningView(context, ACCENT)
+        val heard = TextView(context).apply {
+            textSize = 16f; setTextColor(c.onSurface); gravity = Gravity.CENTER
+            setLineSpacing(0f, 1.1f)
+        }
+        val listeningBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+            addView(orb, LinearLayout.LayoutParams(dp(168), dp(168)))
+            addView(heard, matchWrap(top = 4))
+            addView(TextView(context).apply {
+                text = "Tap the mic to stop"; textSize = 12f; setTextColor(c.muted); gravity = Gravity.CENTER
+            }, matchWrap(top = 4))
+        }
+        val hint = TextView(context).apply { textSize = 13f; setTextColor(c.muted); visibility = View.GONE }
+        val chipsScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+
+        fun showListening(on: Boolean) {
+            listeningBox.visibility = if (on) View.VISIBLE else View.GONE
+            chipsScroll.visibility = if (on) View.GONE else View.VISIBLE
+            (micButton.background as RippleDrawable).getDrawable(0).let {
+                (it as GradientDrawable).setColor(if (on) DANGER else ACCENT)
+            }
+            micButton.contentDescription = if (on) "Stop listening" else "Speak a task"
+            if (on) orb.start() else orb.stop()
+        }
+        lateinit var voice: VoiceInput
+        voice = VoiceInput(context, object : VoiceInput.Listener {
+            override fun onListening() { heard.text = "Listening…"; heard.setTextColor(c.muted) }
+            override fun onLevel(level: Float) = orb.setLevel(level)
+            override fun onPartial(text: String) {
+                heard.text = text; heard.setTextColor(c.onSurface)
+                field.setText(text); field.setSelection(text.length)
+            }
+            override fun onResult(text: String) {
+                showListening(false)
+                field.setText(text); field.setSelection(text.length)
+                hint.text = "Check the task, then tap Run."
+                hint.visibility = View.VISIBLE
+            }
+            override fun onError(message: String) {
+                showListening(false)
+                if (message == VoiceInput.NEED_PERMISSION) {
+                    // Overlays can't ask for permissions; the app asks, then the user comes back.
+                    closeInput()
+                    context.startActivity(Intent(context, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.EXTRA_REQUEST_MIC, true))
+                    return
+                }
+                hint.text = message
+                hint.visibility = View.VISIBLE
+            }
+        })
+        fun toggleVoice() {
+            if (voice.isListening || listeningBox.visibility == View.VISIBLE) { voice.stop(); return }
+            hideKeyboard(field)
+            hint.visibility = View.GONE
+            heard.text = "Starting…"; heard.setTextColor(c.muted)
+            showListening(true)
+            voice.start()
+        }
+        micButton.setOnClickListener { toggleVoice() }
+        orb.setOnClickListener { voice.stop() }
+
         val suggestions = (RecentTasks.get(context) + RecentTasks.EXAMPLES).distinctBy { it.lowercase() }.take(6)
         val chips = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -128,30 +207,43 @@ class OverlayManager(
                         .apply { marginEnd = dp(8) })
             }
         }
+        chipsScroll.addView(chips)
+        val fieldRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(field, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(micButton, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(10) })
+        }
         val panel = sheet().apply {
             addView(header("What should I do?"))
-            addView(field, matchWrap(top = 12))
-            addView(HorizontalScrollView(context).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(chips)
-            }, matchWrap(top = 12))
+            addView(fieldRow, matchWrap(top = 12))
+            addView(hint, matchWrap(top = 8))
+            addView(listeningBox, matchWrap(top = 12))
+            addView(chipsScroll, matchWrap(top = 12))
             addView(actions(secondary = "Cancel" to { closeInput() }, primary = "Run" to { submit() }), matchWrap(top = 16))
-            setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE) { closeInput(); true } else false }
+            setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE && !voice.isListening) { closeInput(); true } else false }
         }
         val lp = params(panelWidth(), WindowManager.LayoutParams.WRAP_CONTENT, focusable = true).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = statusBarHeight() + dp(12)
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+            softInputMode = if (listen) WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+            else WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
         }
         add(panel, lp)
         input = panel
-        field.requestFocus()
-        field.postDelayed({ showKeyboard(field) }, 150)
+        inputVoice = voice
+        if (listen) toggleVoice() else {
+            field.requestFocus()
+            field.postDelayed({ showKeyboard(field) }, 150)
+        }
     }
 
+    private var inputVoice: VoiceInput? = null
+
     private fun closeInput() {
+        inputVoice?.cancel(); inputVoice = null
         input?.let { hideKeyboardFrom(it) }
         hide(input); input = null
         if (status == null) showBubble()
@@ -396,17 +488,26 @@ class OverlayManager(
     )
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun makeDraggable(v: View, lp: WindowManager.LayoutParams, onClick: () -> Unit) {
-        var startX = 0; var startY = 0; var downX = 0f; var downY = 0f; var moved = false
+    private fun makeDraggable(
+        v: View,
+        lp: WindowManager.LayoutParams,
+        onLongPress: () -> Unit,
+        onClick: () -> Unit,
+    ) {
+        var startX = 0; var startY = 0; var downX = 0f; var downY = 0f; var moved = false; var longFired = false
+        val longPress = Runnable {
+            if (!moved) { longFired = true; v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); onLongPress() }
+        }
         v.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    startX = lp.x; startY = lp.y; downX = e.rawX; downY = e.rawY; moved = false
+                    startX = lp.x; startY = lp.y; downX = e.rawX; downY = e.rawY; moved = false; longFired = false
+                    v.postDelayed(longPress, LONG_PRESS_MS)
                     v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80).start(); true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
+                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) { moved = true; v.removeCallbacks(longPress) }
                     if (moved) {
                         lp.x = startX + dx.toInt(); lp.y = startY + dy.toInt()
                         runCatching { wm.updateViewLayout(v, lp) }
@@ -414,8 +515,10 @@ class OverlayManager(
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.removeCallbacks(longPress)
                     v.animate().scaleX(1f).scaleY(1f).setDuration(80).start()
-                    if (!moved) { if (e.actionMasked == MotionEvent.ACTION_UP) onClick() } else snapToEdge(v, lp)
+                    if (moved) snapToEdge(v, lp)
+                    else if (!longFired && e.actionMasked == MotionEvent.ACTION_UP) onClick()
                     true
                 }
                 else -> false
@@ -564,6 +667,7 @@ class OverlayManager(
 
     companion object {
         private const val EDGE_GAP = 8
+        private const val LONG_PRESS_MS = 450L
         val ACCENT = Color.parseColor("#D97757")
         private val DANGER = Color.parseColor("#D14B4B")
         private val SUCCESS = Color.parseColor("#3E9B6B")
