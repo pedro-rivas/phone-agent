@@ -279,7 +279,18 @@ class A11yDeviceController(private val service: AgentAccessibilityService) : Dev
         return "Opened ${app.label} (${app.packageName})."
     }
 
-    override suspend fun screenshot(): Screenshot? = suspendCancellableCoroutine { cont ->
+    override suspend fun screenshot(): Screenshot? {
+        // Hide the working frame for a moment so the screenshot shows only the app.
+        service.overlay.setHiddenForCapture(true)
+        try {
+            delay(120)
+            return capture()
+        } finally {
+            service.overlay.setHiddenForCapture(false)
+        }
+    }
+
+    private suspend fun capture(): Screenshot? = suspendCancellableCoroutine { cont ->
         service.takeScreenshot(
             Display.DEFAULT_DISPLAY,
             service.mainExecutor,

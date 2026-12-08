@@ -31,6 +31,8 @@ import com.phoneagent.MainActivity
 import com.phoneagent.R
 import com.phoneagent.voice.VoiceInput
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import com.phoneagent.agent.THINKING
 import android.widget.TextView
 import com.phoneagent.agent.AgentUi
 import com.phoneagent.agent.RunResult
@@ -50,6 +52,7 @@ class OverlayManager(
     private val context: Context,
     private val onRun: (String) -> Boolean,
     private val onStop: () -> Unit,
+    private val onTakeOver: () -> Unit = onStop,
 ) : AgentUi {
 
     private val wm = context.getSystemService(WindowManager::class.java)
@@ -100,8 +103,8 @@ class OverlayManager(
     /** Hide the bubble while Phone Agent's own screen is in front. */
     fun setHostVisible(visible: Boolean) {
         hostVisible = visible
-        // The app shows its own running card with Stop, so the pill would only cover it.
-        status?.visibility = if (visible) View.GONE else View.VISIBLE
+        // The app shows its own running card with Stop, so the frame would only cover it.
+        setFrameShown(!visible)
         if (visible) hideBubble() else if (bubbleWanted && status == null) showBubble()
     }
 
@@ -249,62 +252,181 @@ class OverlayManager(
         if (status == null) showBubble()
     }
 
-    // ---- status pill -----------------------------------------------------------------------
+    // ---- working frame + control sheet ----------------------------------------------------
+
+    private var statusTitle: TextView? = null
+    private var statusTask: TextView? = null
+    private var statusSteps: LinearLayout? = null
+    private var statusSheet: View? = null
+    private var taskText: String = ""
+    private val recentSteps = ArrayDeque<String>()
+    private var currentStep: String = "Starting…"
+
+    /** Call when a task starts: shows the frame, blocks touches, and shows the control sheet. */
+    fun startRun(task: String) {
+        taskText = task
+        recentSteps.clear()
+        currentStep = "Starting…"
+        showStatus(0, currentStep)
+    }
 
     fun showStatus(step: Int, text: String) {
         hideBubble()
         if (input != null) closeInput().also { hideBubble() }
         dismissToast()
-        if (status == null) {
-            val dot = View(context).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ACCENT) }
+        if (status == null) buildFrame()
+        if (text != currentStep && step > 0) {
+            // Keep the last couple of finished steps for context; "Thinking…" isn't a step.
+            if (currentStep != THINKING && currentStep != "Starting…" && currentStep != WAITING) {
+                recentSteps.addLast(currentStep)
+                while (recentSteps.size > 2) recentSteps.removeFirst()
             }
-            statusPulse = ObjectAnimator.ofFloat(dot, View.ALPHA, 1f, 0.25f).apply {
-                duration = 700; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE; start()
-            }
-            val label = TextView(context).apply {
-                setTextColor(Color.WHITE)
-                textSize = 14f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setMaxWidth(screenWidth() - dp(150))
-            }
-            val stop = TextView(context).apply {
-                this.text = "Stop"
-                setTextColor(Color.WHITE)
-                textSize = 14f
-                setTypeface(typeface, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setPadding(dp(14), dp(6), dp(14), dp(6))
-                background = ripple(rounded(DANGER, dp(16)))
-                contentDescription = "Stop the task"
-                setOnClickListener { RunLog.add("Stop pressed"); onStop() }
-            }
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = rounded(Color.parseColor("#F21F1E1D"), dp(24))
-                elevation = dp(8).toFloat()
-                setPadding(dp(16), dp(8), dp(8), dp(8))
-                addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(10) })
-                addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    .apply { marginEnd = dp(12) })
-                addView(stop)
-            }
-            val lp = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, focusable = false).apply {
-                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                y = statusBarHeight() + dp(8)
-            }
-            add(row, lp); if (hostVisible) row.visibility = View.GONE
-            status = row
-            statusText = label
         }
-        statusText?.text = if (step > 0) "Step $step · $text" else text
+        currentStep = text
+        statusTitle?.text = if (step > 0) "Working · step $step" else "Phone Agent is working"
+        renderSteps()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildFrame() {
+        val bounds = wm.currentWindowMetrics.bounds
+        val frame = GlowFrameView(context, ACCENT, dp(40).toFloat())
+
+        val title = TextView(context).apply {
+            textSize = 16f; setTextColor(c.onSurface); setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        val task = TextView(context).apply {
+            textSize = 13f; setTextColor(c.muted); maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+            text = taskText
+        }
+        val lockBadge = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.parseColor("#F6E3DC"), dp(12))
+            setPadding(dp(8), dp(4), dp(9), dp(4))
+            addView(TextView(context).apply {
+                text = "🔒︎"; textSize = 10f; setTextColor(Color.parseColor("#8A3F27"))
+            })
+            addView(TextView(context).apply {
+                text = " Locked"; textSize = 12f; setTextColor(Color.parseColor("#8A3F27")); setTypeface(typeface, Typeface.BOLD)
+            })
+        }
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(context).apply {
+                text = "✦"; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ACCENT) }
+            }, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) })
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(title)
+                addView(task)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+            addView(lockBadge)
+        }
+        val steps = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            indeterminateTintList = ColorStateList.valueOf(ACCENT)
+        }
+        val sheet = sheet().apply {
+            addView(header)
+            addView(steps, matchWrap(top = 14))
+            addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6)).apply { topMargin = dp(10) })
+            addView(actions(
+                secondary = "Take over" to { RunLog.add("Take over pressed"); onTakeOver() },
+                primary = "Stop" to { RunLog.add("Stop pressed"); onStop() },
+                equal = true,
+                primaryColor = DANGER,
+            ), matchWrap(top = 14))
+            isClickable = true // touches on the sheet stay on the sheet
+        }
+        val root = FrameLayout(context).apply {
+            addView(frame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(sheet, FrameLayout.LayoutParams(panelWidth(), ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = navBarHeight() + dp(12) })
+            // Any touch outside the sheet is blocked; nudge the sheet so it's clear why.
+            setOnTouchListener { _, e ->
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) nudge(sheet)
+                true
+            }
+        }
+        val lp = params(bounds.width(), bounds.height(), focusable = false).apply {
+            gravity = Gravity.TOP or Gravity.START
+            flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            fitInsetsTypes = 0
+        }
+        add(root, lp)
+        status = root
+        statusTitle = title
+        statusTask = task
+        statusSteps = steps
+        statusSheet = sheet
+        if (hostVisible) setFrameShown(false)
+        root.alpha = 0f
+        root.animate().alpha(1f).setDuration(200).start()
+    }
+
+    private fun renderSteps() {
+        val box = statusSteps ?: return
+        statusTask?.text = taskText
+        box.removeAllViews()
+        recentSteps.forEach { s ->
+            box.addView(stepRow("✓", s, current = false), matchWrap(top = 4))
+        }
+        box.addView(stepRow("•", currentStep, current = true), matchWrap(top = 4))
+    }
+
+    private fun stepRow(mark: String, text: String, current: Boolean) = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(TextView(context).apply {
+            this.text = mark; textSize = 14f; gravity = Gravity.CENTER
+            setTextColor(if (current) ACCENT else SUCCESS); setTypeface(typeface, Typeface.BOLD)
+        }, LinearLayout.LayoutParams(dp(22), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
+        addView(TextView(context).apply {
+            this.text = text; textSize = 14f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            setTextColor(if (current) c.onSurface else c.muted)
+            if (current) setTypeface(typeface, Typeface.BOLD)
+        })
+    }
+
+    private fun nudge(sheet: View) {
+        statusTask?.text = "Phone Agent is using your phone. Tap Stop or Take over."
+        sheet.animate().cancel()
+        ObjectAnimator.ofFloat(sheet, View.TRANSLATION_X, 0f, -14f, 14f, -8f, 8f, 0f).setDuration(320).start()
+        sheet.removeCallbacks(restoreTask)
+        sheet.postDelayed(restoreTask, 2500)
+    }
+
+    private val restoreTask = Runnable { statusTask?.text = taskText }
+
+    /** Show or hide the frame; when hidden it must also stop catching touches. */
+    private fun setFrameShown(shown: Boolean) {
+        val v = status ?: return
+        v.visibility = if (shown) View.VISIBLE else View.GONE
+        setWindowTouchable(v, shown)
+    }
+
+    private fun setWindowTouchable(v: View, touchable: Boolean) {
+        val lp = attached[v] ?: return
+        lp.flags = if (touchable) lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        else lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        runCatching { wm.updateViewLayout(v, lp) }
+    }
+
+    /** Hide the frame for a moment so the agent's own screenshots show only the app. */
+    fun setHiddenForCapture(hidden: Boolean) {
+        status?.visibility = if (hidden || hostVisible) View.INVISIBLE else View.VISIBLE
     }
 
     private fun hideStatus() {
         statusPulse?.cancel(); statusPulse = null
-        hide(status); status = null; statusText = null
+        statusSheet?.removeCallbacks(restoreTask)
+        hide(status); status = null; statusTitle = null; statusTask = null; statusSteps = null; statusSheet = null
     }
 
     // ---- result toast ----------------------------------------------------------------------
@@ -313,8 +435,10 @@ class OverlayManager(
         hideStatus()
         dismissToast()
         val stopped = result.summary.startsWith("You stopped")
+        val tookOver = result.summary.startsWith("You took over")
         val (glyph, color, title) = when {
             result.success -> Triple("✓", SUCCESS, "Done")
+            tookOver -> Triple("✋︎", c.muted, "You're in control")
             stopped -> Triple("■", c.muted, "Stopped")
             else -> Triple("!", DANGER, "Not completed")
         }
@@ -444,18 +568,23 @@ class OverlayManager(
         }
         add(scrim, lp)
         card = scrim
+        status?.let { setWindowTouchable(it, false) }
         panel.scaleX = 0.94f; panel.scaleY = 0.94f; panel.alpha = 0f
         panel.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(180).start()
         (content as? EditText)?.let { f -> f.requestFocus(); f.postDelayed({ showKeyboard(f) }, 150) }
     }
 
-    fun dismissCard() { hide(card); card = null }
+    fun dismissCard() {
+        hide(card); card = null
+        status?.let { if (!hostVisible) setWindowTouchable(it, true) }
+    }
 
     // ---- window plumbing -------------------------------------------------------------------
 
     /** Makes every overlay window ignore touches while the agent dispatches a gesture. */
     fun setTouchable(touchable: Boolean) {
         for ((v, lp) in attached) {
+            if (touchable && v === status && (hostVisible || card != null)) continue
             lp.flags = if (touchable) lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             else lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             runCatching { wm.updateViewLayout(v, lp) }
@@ -590,16 +719,17 @@ class OverlayManager(
         secondary: Pair<String, () -> Unit>,
         primary: Pair<String, () -> Unit>,
         equal: Boolean = false,
+        primaryColor: Int = ACCENT,
     ) = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.END or Gravity.CENTER_VERTICAL
         fun lp() = if (equal) LinearLayout.LayoutParams(0, dp(48), 1f)
         else LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44))
         addView(button(secondary.first, filled = false, onClick = secondary.second), lp().apply { marginEnd = dp(10) })
-        addView(button(primary.first, filled = true, onClick = primary.second), lp())
+        addView(button(primary.first, filled = true, color = primaryColor, onClick = primary.second), lp())
     }
 
-    private fun button(label: String, filled: Boolean, onClick: () -> Unit) = TextView(context).apply {
+    private fun button(label: String, filled: Boolean, color: Int = ACCENT, onClick: () -> Unit) = TextView(context).apply {
         text = label
         textSize = 15f
         setTypeface(typeface, Typeface.BOLD)
@@ -607,7 +737,7 @@ class OverlayManager(
         setPadding(dp(20), 0, dp(20), 0)
         setTextColor(if (filled) Color.WHITE else c.onSurface)
         background = ripple(
-            if (filled) rounded(ACCENT, dp(24))
+            if (filled) rounded(color, dp(24))
             else rounded(Color.TRANSPARENT, dp(24)).apply { setStroke(dp(1), c.outline) }
         )
         setOnClickListener { onClick() }
@@ -635,6 +765,11 @@ class OverlayManager(
     private fun screenWidth() = wm.currentWindowMetrics.bounds.width()
 
     private fun panelWidth() = minOf(screenWidth() - dp(24), dp(480))
+
+    private fun navBarHeight(): Int {
+        val id = context.resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        return if (id > 0) context.resources.getDimensionPixelSize(id) else dp(24)
+    }
 
     private fun statusBarHeight(): Int {
         val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
@@ -667,6 +802,7 @@ class OverlayManager(
 
     companion object {
         private const val EDGE_GAP = 8
+        private const val WAITING = "Waiting for your approval"
         private const val LONG_PRESS_MS = 450L
         val ACCENT = Color.parseColor("#D97757")
         private val DANGER = Color.parseColor("#D14B4B")

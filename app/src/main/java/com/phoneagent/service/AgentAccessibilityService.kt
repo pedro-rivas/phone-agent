@@ -51,7 +51,7 @@ class AgentAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         controller = A11yDeviceController(this)
-        overlay = OverlayManager(this, onRun = ::startTask, onStop = ::stopTask)
+        overlay = OverlayManager(this, onRun = ::startTask, onStop = ::stopTask, onTakeOver = { stopTask(takeOver = true) })
         overlay.setHostVisible(com.phoneagent.MainActivity.hostResumed)
         overlay.showBubble()
         instance = this
@@ -157,10 +157,11 @@ class AgentAccessibilityService : AccessibilityService() {
                 RunHistory.step(runId, "Asked you: $question", record = true)
             }
         }
+        tookOver = false
         runJob = scope.launch {
             _running.value = true
             overlay.dismissCard()
-            overlay.showStatus(0, "Starting…")
+            overlay.startRun(task)
             try {
                 val ask = settings.askBeforeSocial
                 val tools = AgentTools(controller, ui, askBeforeSocial = ask)
@@ -175,9 +176,10 @@ class AgentAccessibilityService : AccessibilityService() {
                     RunLog.add("Stopped: the accessibility service was turned off")
                     RunHistory.finish(runId, RunStatus.STOPPED, "Stopped because the accessibility service was turned off.")
                 } else {
-                    RunLog.add("Stopped by user")
-                    RunHistory.finish(runId, RunStatus.STOPPED, "You stopped this task.")
-                    withContext(NonCancellable) { overlay.showResult(RunResult(false, "You stopped this task.", 0)) }
+                    val msg = if (tookOver) "You took over. The phone is yours." else "You stopped this task."
+                    RunLog.add(if (tookOver) "User took over" else "Stopped by user")
+                    RunHistory.finish(runId, RunStatus.STOPPED, msg)
+                    withContext(NonCancellable) { overlay.showResult(RunResult(false, msg, 0)) }
                 }
                 throw e
             } catch (e: Exception) {
@@ -202,7 +204,12 @@ class AgentAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun stopTask() { runJob?.cancel() }
+    @Volatile private var tookOver = false
+
+    fun stopTask(takeOver: Boolean = false) {
+        tookOver = takeOver
+        runJob?.cancel()
+    }
 
     companion object {
         const val DEBUG_DUMP_ACTION = "com.phoneagent.debug.DUMP"
