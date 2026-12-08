@@ -48,7 +48,11 @@ class MainActivity : ComponentActivity() {
             RunLog.add("Debug build: API key loaded from local.properties")
         }
         val actions = HomeActions(
-            openAccessibility = { startActivity(Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS)) },
+            openAccessibility = ::openAccessibilityPage,
+            openAppInfo = {
+                startActivity(Intent(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", packageName, null)))
+            },
             run = ::runTask,
             stop = { AgentAccessibilityService.instance?.stopTask() },
             save = { key, model, effort ->
@@ -99,6 +103,22 @@ class MainActivity : ComponentActivity() {
         }
         if (savedInstanceState == null) handleMicRequest(intent)
         handleDebugIntent(intent, restored = savedInstanceState != null)
+    }
+
+    /**
+     * Opens Phone Agent's own page in Accessibility settings, where the switch is. Falls back to
+     * the Accessibility list with Phone Agent highlighted, then to the plain list.
+     */
+    private fun openAccessibilityPage() {
+        val component = android.content.ComponentName(this, AgentAccessibilityService::class.java).flattenToString()
+        val direct = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+            .putExtra(Intent.EXTRA_COMPONENT_NAME, component)
+        val highlighted = Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS)
+            .putExtra(":settings:fragment_args_key", component)
+            .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", component) })
+        for (intent in listOf(direct, highlighted, Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS))) {
+            if (runCatching { startActivity(intent) }.isSuccess) return
+        }
     }
 
     override fun onResume() {

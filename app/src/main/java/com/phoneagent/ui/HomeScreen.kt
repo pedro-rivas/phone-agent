@@ -101,6 +101,7 @@ data class HomeState(
 
 class HomeActions(
     val openAccessibility: () -> Unit,
+    val openAppInfo: () -> Unit = {},
     val run: (String) -> Unit,
     val stop: () -> Unit,
     val save: (key: String, model: String, effort: String) -> Unit,
@@ -132,7 +133,7 @@ fun HomeScreen(s: HomeState, a: HomeActions) {
         ) {
             Header(ready = ready, running = s.running)
 
-            if (!ready) SetupCard(s.serviceOn, hasKey, a.openAccessibility) { settingsOpen = true }
+            if (!ready) SetupCard(s.serviceOn, hasKey, a.openAccessibility, a.openAppInfo) { settingsOpen = true }
 
             val current = s.runs.firstOrNull()?.takeIf { it.status == RunStatus.RUNNING }
             if (s.running && current != null) RunningCard(current, a.stop)
@@ -211,15 +212,31 @@ private fun AppCard(modifier: Modifier = Modifier, content: @Composable () -> Un
 // ---- setup ----------------------------------------------------------------------------------
 
 @Composable
-private fun SetupCard(serviceOn: Boolean, hasKey: Boolean, openAccessibility: () -> Unit, openSettings: () -> Unit) {
+private fun SetupCard(
+    serviceOn: Boolean,
+    hasKey: Boolean,
+    openAccessibility: () -> Unit,
+    openAppInfo: () -> Unit,
+    openSettings: () -> Unit,
+) {
     AppCard {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             SectionTitle("Get started")
-            SetupStep(1, serviceOn, "Turn on the accessibility service",
-                "Lets Phone Agent read the screen and tap for you. If the switch is greyed out, open App info → ⋮ → Allow restricted settings first.",
-                if (serviceOn) null else "Open settings" to openAccessibility)
+            if (serviceOn) {
+                SetupStep(1, true, "Accessibility service is on", "Phone Agent can read the screen and tap for you.", null)
+            } else {
+                // Android blocks accessibility for apps installed outside the Play Store until
+                // "restricted settings" are allowed, so that comes first.
+                SetupStep(1, false, "Allow restricted settings",
+                    "Opens Phone Agent's App info. Tap ⋮ at the top right, then Allow restricted settings, and confirm.",
+                    "Open App info" to openAppInfo)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SetupStep(2, false, "Turn on Phone Agent",
+                    "Opens Phone Agent's accessibility page. Switch it on and tap Allow. Lets it read the screen and tap for you.",
+                    "Turn on" to openAccessibility)
+            }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            SetupStep(2, hasKey, "Add your Anthropic API key",
+            SetupStep(if (serviceOn) 2 else 3, hasKey, "Add your Anthropic API key",
                 "Stored encrypted on this device. Screen contents are sent to Claude while a task runs.",
                 if (hasKey) null else "Add key" to openSettings)
         }
