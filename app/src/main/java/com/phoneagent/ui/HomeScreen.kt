@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Switch
 import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -90,6 +91,7 @@ data class HomeState(
     val savedKey: String,
     val model: String,
     val effort: String,
+    val askBeforeSocial: Boolean = false,
     val suggestions: List<String>,
     val runs: List<RunRecord>,
     val log: List<String>,
@@ -101,6 +103,7 @@ class HomeActions(
     val run: (String) -> Unit,
     val stop: () -> Unit,
     val save: (key: String, model: String, effort: String) -> Unit,
+    val setAskBeforeSocial: (Boolean) -> Unit = {},
     val test: suspend (key: String, model: String) -> String,
     val dumpScreen: () -> Unit,
     val clearLog: () -> Unit,
@@ -453,6 +456,20 @@ private fun SettingsCard(s: HomeState, open: Boolean, toggle: () -> Unit, a: Hom
                 }
                 Text("High (default) thinks more before each tap. Lower it for speed on simple tasks.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Ask before likes, comments & follows", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            if (s.askBeforeSocial) "Phone Agent asks before liking, subscribing, commenting or replying."
+                            else "Likes, subscribes, comments and replies happen without asking. Sending messages, " +
+                                "paying, deleting and installing apps always ask.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = s.askBeforeSocial, onCheckedChange = a.setAskBeforeSocial)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = { a.save(key, model, effort); saved = true }, enabled = dirty,
                         shape = RoundedCornerShape(50)) { Text("Save") }

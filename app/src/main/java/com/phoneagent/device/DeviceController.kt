@@ -15,7 +15,7 @@ data class Screenshot(
 
 enum class ScrollDirection { UP, DOWN, LEFT, RIGHT }
 
-enum class GlobalKey { BACK, HOME, RECENTS, NOTIFICATIONS, ENTER }
+enum class GlobalKey { BACK, HOME, RECENTS, NOTIFICATIONS, ENTER, PLAY_PAUSE }
 
 /**
  * Everything the agent can do to the phone. Node ids always refer to the most recent
@@ -30,6 +30,8 @@ interface DeviceController {
     /** [id] null types into the currently focused field. */
     suspend fun typeText(id: Int?, text: String, pressEnter: Boolean): String
     suspend fun scroll(id: Int?, direction: ScrollDirection): String
+    /** Set a slider or seek bar to [value] in its own units. */
+    suspend fun setValue(id: Int, value: Float): String
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): String
     suspend fun tapXY(x: Int, y: Int): String
     suspend fun pressKey(key: GlobalKey): String

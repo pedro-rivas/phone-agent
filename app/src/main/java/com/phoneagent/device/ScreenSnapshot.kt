@@ -10,6 +10,12 @@ data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) 
     fun contains(x: Int, y: Int): Boolean = x in left until right && y in top until bottom
 }
 
+private fun num(f: Float): String =
+    if (f == f.toLong().toFloat()) f.toLong().toString() else "%.1f".format(f)
+
+/** A slider or seek bar's position, in the control's own units (e.g. seconds for a video). */
+data class Range(val min: Float, val max: Float, val current: Float)
+
 /**
  * Platform-independent copy of an accessibility node. The Android layer converts
  * AccessibilityNodeInfo trees into this so the serializer can be unit-tested on the JVM.
@@ -32,6 +38,9 @@ data class RawNode(
     val focused: Boolean = false,
     val enabled: Boolean = true,
     val password: Boolean = false,
+    val range: Range? = null,
+    /** The node supports setting its value directly (accessibility SET_PROGRESS). */
+    val settable: Boolean = false,
     val children: List<RawNode> = emptyList(),
     /** Opaque platform handle (an AccessibilityNodeInfo on device). */
     val handle: Any? = null,
@@ -53,6 +62,8 @@ data class UiElement(
     val enabled: Boolean,
     val password: Boolean,
     val handle: Any?,
+    val range: Range? = null,
+    val settable: Boolean = false,
 )
 
 data class ScreenSnapshot(
@@ -95,6 +106,10 @@ data class ScreenSnapshot(
                 if (e.focused) add("focused")
                 if (!e.enabled) add("disabled")
                 if (e.password) add("password")
+                e.range?.let { add("value ${num(it.current)} of ${num(it.min)}-${num(it.max)}") }
+                // Seek bars without a settable value: show their extent so a drag can be aimed.
+                if (e.role == "SeekBar" && !e.settable) add("spans x ${e.bounds.left}-${e.bounds.right}")
+                if (e.settable) add("settable")
             }
             if (flags.isNotEmpty()) append(' ').append(flags.joinToString(" "))
             append('\n')
@@ -125,7 +140,7 @@ object SnapshotBuilder {
             }
 
             val interactive = node.clickable || node.longClickable || node.editable ||
-                node.scrollable || node.checkable
+                node.scrollable || node.checkable || node.range != null
             val own = clean(node.text) ?: clean(node.contentDescription)
             var labelForChildren = ancestorLabel
 
@@ -169,6 +184,8 @@ object SnapshotBuilder {
         focused = n.focused,
         enabled = n.enabled,
         password = n.password,
+        range = n.range,
+        settable = n.settable,
         handle = n.handle,
     )
 

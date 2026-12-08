@@ -56,6 +56,11 @@ class MainActivity : ComponentActivity() {
                 settingsVersion.intValue++
                 RunLog.add("Settings saved")
             },
+            setAskBeforeSocial = { on ->
+                settings.askBeforeSocial = on
+                settingsVersion.intValue++
+                RunLog.add("Ask before social actions: $on")
+            },
             test = { key, model ->
                 runCatching { ClaudeAgentModel.ping(key, model) }
                     .getOrElse { "Failed: ${it.message ?: it.javaClass.simpleName}" }
@@ -79,6 +84,7 @@ class MainActivity : ComponentActivity() {
                     HomeState(
                         serviceOn = connected, running = running,
                         savedKey = stored.first, model = stored.second, effort = stored.third,
+                        askBeforeSocial = remember(version) { settings.askBeforeSocial },
                         suggestions = suggestions, runs = runs, log = log, debug = BuildConfig.DEBUG,
                     ),
                     actions,

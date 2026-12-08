@@ -88,6 +88,8 @@ class A11yDeviceController(private val service: AgentAccessibilityService) : Dev
             focused = n.isFocused,
             enabled = n.isEnabled,
             password = n.isPassword,
+            range = n.rangeInfo?.let { Range(it.min, it.max, it.current) },
+            settable = n.actionList.any { it.id == AccessibilityAction.ACTION_SET_PROGRESS.id },
             children = children,
             handle = n,
         )
@@ -113,6 +115,11 @@ class A11yDeviceController(private val service: AgentAccessibilityService) : Dev
         ensureTargetInFront()
         val e = element(id)
         val node = nodeOf(e)
+        // Some controls (e.g. a video player's Pause) accept a click without being marked clickable,
+        // and work even while hidden; a screen tap there would only toggle the controls.
+        if (node != null && !node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return "Tapped [$id] ${describe(e)}."
+        }
         var target = node
         while (target != null && !target.isClickable) target = target.parent
         if (target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
@@ -207,6 +214,19 @@ class A11yDeviceController(private val service: AgentAccessibilityService) : Dev
         return "Swiped to scroll ${direction.name.lowercase()}."
     }
 
+    override suspend fun setValue(id: Int, value: Float): String {
+        ensureTargetInFront()
+        val e = element(id)
+        val node = nodeOf(e) ?: throw ToolException("[$id] is no longer on screen.")
+        val range = node.rangeInfo ?: throw ToolException("[$id] is not a slider.")
+        val v = value.coerceIn(range.min, range.max)
+        val args = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, v) }
+        if (!node.performAction(AccessibilityAction.ACTION_SET_PROGRESS.id, args)) {
+            throw ToolException("[$id] doesn't accept a value. Drag it with swipe instead.")
+        }
+        return "Set [$id] to $v (range ${range.min}-${range.max})."
+    }
+
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): String {
         ensureTargetInFront()
         gesture(x1, y1, x2, y2, durationMs.coerceIn(50, 3000))
@@ -226,6 +246,8 @@ class A11yDeviceController(private val service: AgentAccessibilityService) : Dev
             GlobalKey.HOME -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
             GlobalKey.RECENTS -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
             GlobalKey.NOTIFICATIONS -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+            // The headset button: plays/pauses whatever media is playing, controls visible or not.
+            GlobalKey.PLAY_PAUSE -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_KEYCODE_HEADSETHOOK)
             GlobalKey.ENTER -> service.rootInActiveWindow
                 ?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?.performAction(AccessibilityAction.ACTION_IME_ENTER.id) == true

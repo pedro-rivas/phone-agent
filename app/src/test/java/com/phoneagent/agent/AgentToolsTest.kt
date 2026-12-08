@@ -66,6 +66,52 @@ class AgentToolsTest {
     }
 
     @Test
+    fun `by default likes, subscribes and comments happen without asking`() = runTest {
+        val device = FakeDevice(youtubeScreen)
+        val ui = FakeUi()
+        val tools = AgentTools(device, ui) // default: askBeforeSocial = false
+        tools.initialScreen()
+        assertFalse(tools.execute(call("tap", "node_id" to 1), 2).isError) // like
+        assertFalse(tools.execute(call("tap", "node_id" to 2), 3).isError) // subscribe
+        assertFalse(tools.execute(call("tap", "node_id" to 4), 4).isError) // Send comment
+        assertEquals(listOf("tap 1", "tap 2", "tap 4"), device.actions)
+        assertTrue(ui.confirmations.isEmpty())
+    }
+
+    @Test
+    fun `installing and sending messages still need approval by default`() = runTest {
+        val device = FakeDevice(youtubeScreen)
+        val tools = AgentTools(device, FakeUi())
+        tools.initialScreen()
+        assertTrue(tools.execute(call("tap", "node_id" to 5), 2).isError) // Install
+        val chat = AgentTools(FakeDevice(), FakeUi())
+        chat.initialScreen()
+        assertTrue(chat.execute(call("tap", "node_id" to sendId), 2).isError) // plain "Send"
+    }
+
+    @Test
+    fun `with the setting on, social actions need approval`() = runTest {
+        val device = FakeDevice(youtubeScreen)
+        val tools = AgentTools(device, FakeUi(), askBeforeSocial = true)
+        tools.initialScreen()
+        assertTrue(tools.execute(call("tap", "node_id" to 1), 2).isError)
+        assertTrue(tools.execute(call("tap", "node_id" to 2), 3).isError)
+        assertTrue(tools.execute(call("tap", "node_id" to 4), 4).isError)
+        assertTrue(device.actions.isEmpty())
+    }
+
+    @Test
+    fun `approval rules by label`() {
+        assertFalse(AgentTools.needsApproval("Send comment", askBeforeSocial = false))
+        assertTrue(AgentTools.needsApproval("Send comment", askBeforeSocial = true))
+        assertTrue(AgentTools.needsApproval("Send", askBeforeSocial = false))
+        assertTrue(AgentTools.needsApproval("Pay now", askBeforeSocial = false))
+        assertTrue(AgentTools.needsApproval("Install", askBeforeSocial = false))
+        assertFalse(AgentTools.needsApproval("Subscribe to Kurzgesagt", askBeforeSocial = false))
+        assertFalse(AgentTools.needsApproval("Comment...", askBeforeSocial = true))
+    }
+
+    @Test
     fun `denial keeps the action blocked`() = runTest {
         val device = FakeDevice()
         val tools = AgentTools(device, FakeUi(approve = false))

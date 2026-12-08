@@ -34,6 +34,8 @@ data class ToolOutcome(
 class AgentTools(
     private val device: DeviceController,
     private val ui: AgentUi,
+    /** Off by default: likes, subscribes, comments and replies happen without asking. */
+    private val askBeforeSocial: Boolean = false,
 ) {
     var lastSnapshot: ScreenSnapshot? = null
         private set
@@ -73,6 +75,7 @@ class AgentTools(
                 }
                 afterAction(device.typeText(id, a.str("text"), enter))
             }
+            "set_value" -> afterAction(device.setValue(a.int("node_id"), a.float("value")))
             "scroll" -> afterAction(device.scroll(a.intOrNull("node_id"), a.enum<ScrollDirection>("direction")))
             "swipe" -> afterAction(device.swipe(a.int("x1"), a.int("y1"), a.int("x2"), a.int("y2"),
                 a.longOrNull("duration_ms") ?: 300L))
@@ -83,7 +86,7 @@ class AgentTools(
             }
             "press_key" -> afterAction(device.pressKey(a.enum<GlobalKey>("key")))
             "wait" -> {
-                delay((a.longOrNull("ms") ?: 1000L).coerceIn(100, 10_000))
+                delay((a.longOrNull("ms") ?: 1000L).coerceIn(100, 60_000))
                 afterAction("Waited.")
             }
             "read_screen" -> afterAction("Current screen:")
@@ -128,7 +131,7 @@ class AgentTools(
      * subscribe, comment...) unless confirm_action was approved within the last few steps.
      */
     private fun gate(label: String?, step: Int): ToolOutcome? {
-        lastLabelWasSensitive = label != null && isSensitive(label)
+        lastLabelWasSensitive = label != null && needsApproval(label, askBeforeSocial)
         if (!lastLabelWasSensitive) return null
         if (step - approvedAtStep <= APPROVAL_WINDOW && approvalTapsLeft > 0) return null
         return ToolOutcome(
@@ -177,18 +180,38 @@ class AgentTools(
         private const val APPROVAL_WINDOW = 4
         private const val APPROVAL_TAPS = 3
 
-        private val SENSITIVE = Regex(
+        /** Hard to undo or costs money: always needs approval. */
+        private val IRREVERSIBLE = Regex(
             "\\b(send|pay|buy|purchase|place order|order now|checkout|delete|remove|erase|post|publish|" +
                 "submit|transfer|uninstall|install|factory reset|" +
-                "like|dislike|subscribe|unsubscribe|comment|reply|follow|unfollow|" +
-                "enviar|pagar|comprar|eliminar|borrar|publicar|transferir|instalar|suscribirse|comentar|responder)\\b",
+                "enviar|pagar|comprar|eliminar|borrar|publicar|transferir|instalar)\\b",
             RegexOption.IGNORE_CASE,
         )
 
-        /** "Comment..." / "Add a reply…" only open a box or panel; the actual post button is gated. */
+        /**
+         * Social actions on the user's own account (like, subscribe, comment, reply...). Checked
+         * first, so "Send comment" counts as social, not as sending a message. Only need approval
+         * when the user turned on "Ask before likes, comments & follows".
+         */
+        private val SOCIAL = Regex(
+            "\\b(like|dislike|subscribe|unsubscribe|follow|unfollow|comment|reply|" +
+                "me gusta|suscribirse|seguir|comentar|responder)\\b",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** "Comment..." / "Add a reply…" only open a box or panel. */
         private val OPENER = Regex("^\\s*(add a )?(comment|reply)\\s*(\\.\\.\\.|…)\\s*$", RegexOption.IGNORE_CASE)
 
-        fun isSensitive(label: String) = !OPENER.matches(label) && SENSITIVE.containsMatchIn(label)
+        fun isSocial(label: String) = !OPENER.matches(label) && SOCIAL.containsMatchIn(label)
+
+        /** Whether tapping an element with this label needs the user's approval. */
+        fun needsApproval(label: String, askBeforeSocial: Boolean): Boolean = when {
+            OPENER.matches(label) -> false
+            isSocial(label) -> askBeforeSocial
+            else -> IRREVERSIBLE.containsMatchIn(label)
+        }
+
+        fun isSensitive(label: String) = needsApproval(label, askBeforeSocial = true)
 
         /** Short, human status line for the overlay and run history. */
         fun describe(call: ToolCall, screen: ScreenSnapshot?): String {
@@ -201,6 +224,7 @@ class AgentTools(
                 "long_press" -> "Long-pressing " + (label(a.intOrNull("node_id")) ?: "an item")
                 "type_text" -> "Typing “${a.strOrNull("text")?.take(30)}”"
                 "scroll" -> "Scrolling ${a.strOrNull("direction")}"
+                "set_value" -> "Setting " + (label(a.intOrNull("node_id")) ?: "a slider")
                 "swipe" -> "Swiping"
                 "tap_xy" -> "Tapping " + (screen?.elementAt(a.intOrNull("x") ?: -1, a.intOrNull("y") ?: -1)
                     ?.label?.takeIf { it.isNotBlank() }?.let { "“${it.take(32)}”" } ?: "the screen")
@@ -208,6 +232,7 @@ class AgentTools(
                     "back" -> "Going back"
                     "home" -> "Going home"
                     "enter" -> "Pressing enter"
+                    "play_pause" -> "Playing/pausing"
                     else -> "Pressing ${a.strOrNull("key")}"
                 }
                 "wait" -> "Waiting for the screen"
@@ -237,6 +262,9 @@ class AgentTools(
                     "text" to mapOf("type" to "string", "description" to "Full text to put in the field."),
                     "press_enter" to mapOf("type" to "boolean", "description" to "Press the keyboard's enter/search key afterwards. Default false."),
                 ), listOf("text")),
+            ToolDef("set_value", "Set a slider or seek bar to a value, for elements marked \"settable\" that show \"value X of MIN-MAX\". The value is in the element's own units: for a video seek bar that's usually milliseconds or seconds, so compare the current value with the time shown. Faster and more precise than dragging. Returns the new screen.",
+                mapOf("node_id" to nodeId, "value" to mapOf("type" to "number", "description" to "Target value within MIN-MAX.")),
+                listOf("node_id", "value")),
             ToolDef("scroll", "Scroll a scrollable element (or the whole screen when node_id is omitted). direction \"down\" reveals content further down. Returns the new screen.",
                 mapOf(
                     "direction" to mapOf("type" to "string", "enum" to listOf("up", "down", "left", "right")),
@@ -250,10 +278,10 @@ class AgentTools(
                 ), listOf("x1", "y1", "x2", "y2")),
             ToolDef("tap_xy", "Tap at screen pixel coordinates. Use only when the element has no id (e.g. from a screenshot). Returns the new screen.",
                 mapOf("x" to mapOf("type" to "integer"), "y" to mapOf("type" to "integer")), listOf("x", "y")),
-            ToolDef("press_key", "Press a system key. \"enter\" submits the focused text field. Returns the new screen.",
-                mapOf("key" to mapOf("type" to "string", "enum" to listOf("back", "home", "recents", "notifications", "enter"))), listOf("key")),
-            ToolDef("wait", "Wait for content to load, then return the new screen.",
-                mapOf("ms" to mapOf("type" to "integer", "description" to "Milliseconds, 100-10000. Default 1000.")), emptyList()),
+            ToolDef("press_key", "Press a system key. \"enter\" submits the focused text field. \"play_pause\" plays or pauses whatever video or music is playing (the reliable way to pause a video, even when its controls are hidden). Returns the new screen.",
+                mapOf("key" to mapOf("type" to "string", "enum" to listOf("back", "home", "recents", "notifications", "enter", "play_pause"))), listOf("key")),
+            ToolDef("wait", "Wait, then return the new screen. Use it for content to load, or to let a video play for a set time (up to 60 s per call; call it again for longer).",
+                mapOf("ms" to mapOf("type" to "integer", "description" to "Milliseconds, 100-60000. Default 1000.")), emptyList()),
             ToolDef("read_screen", "Return the current screen again without acting."),
             ToolDef("take_screenshot", "Return a screenshot of the screen. Use when the element list does not show what you need (images, games, web content)."),
             ToolDef("ask_user", "Ask the user a question when the task is ambiguous or you need information only they have. Returns their answer.",
@@ -277,6 +305,8 @@ internal fun JsonObject.strOrNull(key: String): String? = prim(key)?.contentOrNu
 internal fun JsonObject.intOrNull(key: String): Int? = prim(key)?.let { it.intOrNull ?: it.contentOrNull?.toIntOrNull() }
 private fun JsonObject.longOrNull(key: String): Long? = prim(key)?.let { it.longOrNull ?: it.contentOrNull?.toLongOrNull() }
 private fun JsonObject.boolOrNull(key: String): Boolean? = prim(key)?.let { it.booleanOrNull ?: it.contentOrNull?.toBooleanStrictOrNull() }
+private fun JsonObject.float(key: String): Float =
+    prim(key)?.let { it.contentOrNull?.toFloatOrNull() } ?: throw ToolException("Missing or invalid number \"$key\".")
 private fun JsonObject.str(key: String): String = strOrNull(key) ?: throw ToolException("Missing \"$key\".")
 private fun JsonObject.int(key: String): Int = intOrNull(key) ?: throw ToolException("Missing or invalid integer \"$key\".")
 

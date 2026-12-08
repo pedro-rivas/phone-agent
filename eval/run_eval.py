@@ -125,7 +125,11 @@ def ensure_online(adb: Adb, max_wait: int = 60, allow_restart: bool = True) -> b
         time.sleep(3)
     if allow_restart and adb.serial.startswith("emulator-"):
         print("  (emulator lost its network; cold-restarting it)")
-        return cold_restart(adb) and online(adb)
+        cold_restart(adb)
+        for _ in range(40):  # the network can come up a while after boot
+            if online(adb):
+                return True
+            time.sleep(3)
     return False
 
 
@@ -151,12 +155,22 @@ def cold_restart(adb: Adb) -> bool:
         if adb.shell("getprop sys.boot_completed").strip() == "1":
             break
         time.sleep(3)
-    for _ in range(40):  # the user profile unlocks a little after boot
-        if "RUNNING_UNLOCKED" in adb.shell("dumpsys user | grep -m1 State:"):
+    def unlocked() -> bool:
+        return "RUNNING_UNLOCKED" in adb.shell("dumpsys user | grep -m1 State:")
+    for _ in range(40):  # a device without a screen lock unlocks by itself after boot
+        if unlocked():
             break
         adb.shell("input keyevent KEYCODE_WAKEUP")
         adb.shell("input keyevent 82")
         time.sleep(3)
+    if not unlocked():
+        # A device with a PIN/pattern stays locked after a cold boot until someone enters it.
+        print("  >> The emulator has a screen lock. Unlock it on the emulator screen; waiting up to 10 minutes...")
+        for _ in range(200):
+            if unlocked():
+                print("  >> Unlocked, continuing.")
+                break
+            time.sleep(3)
     for _ in range(20):
         if online(adb):
             break
@@ -273,6 +287,20 @@ def run_task(adb: Adb, task: dict, timeout: int) -> dict:
                 out += f", 4s later={second}s"
                 ok = ok and second == first
             return ok, out
+        if t == "min_duration":
+            # e.g. "play from 5:00 to 7:00" must actually take ~2 minutes, not jump straight to 7:00.
+            return elapsed >= c["seconds"], f"run took {elapsed:.0f}s"
+        if t == "quote_on_screen":
+            # Something Claude quotes in its summary must have appeared on screen during the run
+            # (e.g. in the transcript), so the answer is read, not remembered or invented.
+            if screen is None:
+                screen = screen_dump(adb)
+            norm = lambda x: re.sub(r"[^a-z0-9 ]+", "", re.sub(r"\s+", " ", x.lower())).strip()
+            quotes = re.findall(r"[\"“”']([^\"“”]{15,})[\"“”']", summary)
+            # Everything the agent saw during the run (logged in eval runs) plus the final screen.
+            shown = norm(screen + "\n" + log)
+            hit = next((q for q in quotes if norm(q)[:25] and norm(q)[:25] in shown), None)
+            return hit is not None, (f"found: {hit[:60]}" if hit else f"quotes={[q[:40] for q in quotes]}")
         if t == "summary":
             return re.search(c["regex"], summary) is not None, summary
         if t == "log":
@@ -407,7 +435,7 @@ def main():
         for attempt in range(2):  # one retry on infrastructure errors
             if not ensure_online(adb, allow_restart=not a.no_restart):
                 sys.exit("The emulator has no internet connection; fix it and re-run.")
-            r = run_task(adb, t, a.timeout)
+            r = run_task(adb, t, t.get("timeout", a.timeout))
             if r["outcome"] != "error":
                 break
             print(f"  ERROR {t['id']:<22} (API/network error, retrying)")

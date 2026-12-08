@@ -25,6 +25,20 @@ val chatScreen = RawNode(
     ),
 )
 
+/** A YouTube watch page: [1] like, [2] subscribe, [3] comment input, [4] Send comment, [5] Install ad. */
+val youtubeScreen = RawNode(
+    bounds = Bounds(0, 0, 1080, 2400),
+    children = listOf(
+        RawNode(className = "android.widget.Button", contentDescription = "like this video along with 9,617 other people",
+            clickable = true, checkable = true, bounds = Bounds(400, 950, 480, 1000)),
+        RawNode(className = "android.widget.Button", contentDescription = "Subscribe to TUDN México.",
+            clickable = true, bounds = Bounds(200, 950, 300, 1000)),
+        RawNode(className = "android.widget.EditText", editable = true, text = "Great video!", bounds = Bounds(0, 1960, 900, 2010)),
+        RawNode(className = "android.widget.Button", contentDescription = "Send comment", clickable = true, bounds = Bounds(960, 1960, 1040, 2010)),
+        RawNode(className = "android.widget.Button", text = "Install", clickable = true, bounds = Bounds(700, 2230, 900, 2290)),
+    ),
+)
+
 class FakeDevice(private var root: RawNode? = chatScreen) : DeviceController {
     val actions = mutableListOf<String>()
     var screenshotsTaken = 0
@@ -37,6 +51,7 @@ class FakeDevice(private var root: RawNode? = chatScreen) : DeviceController {
         actions += "type ${id ?: "focused"} $text"; return "Typed."
     }
     override suspend fun scroll(id: Int?, direction: ScrollDirection): String { actions += "scroll $direction"; return "Scrolled." }
+    override suspend fun setValue(id: Int, value: Float): String { actions += "set $id $value"; return "Set." }
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): String { actions += "swipe"; return "Swiped." }
     override suspend fun tapXY(x: Int, y: Int): String { actions += "tapxy $x $y"; return "Tapped." }
     override suspend fun pressKey(key: GlobalKey): String { actions += "key $key"; return "Pressed." }

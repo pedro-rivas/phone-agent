@@ -18,7 +18,8 @@ object RunLog {
     val lines: StateFlow<List<String>> = _lines
 
     fun add(line: String) {
-        Log.i(TAG, line)
+        // Logcat truncates long entries, so split them.
+        line.chunked(3500).forEach { Log.i(TAG, it) }
         val stamped = "${time.format(Date())} ${line.take(2000)}"
         _lines.update { (it + stamped).takeLast(MAX_LINES) }
     }

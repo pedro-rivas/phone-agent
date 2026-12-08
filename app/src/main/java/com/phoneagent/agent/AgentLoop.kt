@@ -17,6 +17,8 @@ class AgentLoop(
     private val ui: AgentUi,
     private val maxSteps: Int = 40,
     private val log: (String) -> Unit = {},
+    /** Eval runs: also log every screen the agent sees, so answers can be checked against them. */
+    private val logObservations: Boolean = false,
 ) {
     suspend fun run(task: String, initialScreen: String): RunResult {
         var input: ModelInput = ModelInput.Task("Task: $task\n\nCurrent screen:\n$initialScreen")
@@ -45,6 +47,7 @@ class AgentLoop(
                 val outcome = tools.execute(call, step)
                 log((if (outcome.isError) "✗ " else "✓ ") + outcome.text.lineSequence().first() +
                     if (outcome.imageJpeg != null) " [+screenshot]" else "")
+                if (logObservations && outcome.text.contains('\n')) log("SEEN:\n" + outcome.text)
                 outcome.finish?.let { return RunResult(it.success, it.summary, step) }
                 results += ToolResultMsg(call.id, outcome.text, outcome.imageJpeg, outcome.isError)
             }

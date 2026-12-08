@@ -162,9 +162,10 @@ class AgentAccessibilityService : AccessibilityService() {
             overlay.dismissCard()
             overlay.showStatus(0, "Starting…")
             try {
-                val tools = AgentTools(controller, ui)
-                val model = ClaudeAgentModel(key, settings.model, settings.effort, AgentTools.DEFINITIONS, SystemPrompt.TEXT)
-                val result = AgentLoop(model, tools, ui, log = RunLog::add).run(task, tools.initialScreen())
+                val ask = settings.askBeforeSocial
+                val tools = AgentTools(controller, ui, askBeforeSocial = ask)
+                val model = ClaudeAgentModel(key, settings.model, settings.effort, AgentTools.DEFINITIONS, SystemPrompt.text(ask))
+                val result = AgentLoop(model, tools, ui, log = RunLog::add, logObservations = autoConfirm != null).run(task, tools.initialScreen())
                 RunLog.add((if (result.success) "Done" else "Failed") + " after ${result.steps} steps: ${result.summary}")
                 RunHistory.finish(runId, if (result.success) RunStatus.DONE else RunStatus.FAILED, result.summary)
                 overlay.showResult(result)

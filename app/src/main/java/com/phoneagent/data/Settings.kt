@@ -27,6 +27,11 @@ class Settings(context: Context) {
         get() = prefs.getString("effort", null) ?: ClaudeAgentModel.DEFAULT_EFFORT
         set(value) { prefs.edit().putString("effort", value).apply() }
 
+    /** Off by default: likes, subscribes, comments and replies happen without asking. */
+    var askBeforeSocial: Boolean
+        get() = prefs.getBoolean("ask_before_social", false)
+        set(value) { prefs.edit().putBoolean("ask_before_social", value).apply() }
+
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }

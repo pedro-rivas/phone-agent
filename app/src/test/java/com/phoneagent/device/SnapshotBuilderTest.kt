@@ -66,6 +66,22 @@ class SnapshotBuilderTest {
     }
 
     @Test
+    fun `sliders show their value and seek bars their extent`() {
+        val screen = RawNode(
+            bounds = b(0, 0, 1080, 2400),
+            children = listOf(
+                RawNode(className = "android.widget.SeekBar", contentDescription = "Brightness",
+                    range = Range(0f, 255f, 22f), settable = true, bounds = b(40, 500, 1040, 560)),
+                RawNode(className = "android.widget.SeekBar", contentDescription = "0 minutes 10 seconds of 10 minutes 34 seconds",
+                    clickable = true, bounds = b(0, 700, 1080, 750)),
+            ),
+        )
+        val text = SnapshotBuilder.build(screen, "x", 1080, 2400).render()
+        assertTrue(text, text.contains("SeekBar \"Brightness\" (540,530) value 22 of 0-255 settable"))
+        assertTrue(text, text.contains("spans x 0-1080"))
+    }
+
+    @Test
     fun `plain text inside a scroll list is still listed`() {
         val list = RawNode(
             className = "android.widget.ScrollView", scrollable = true, bounds = b(0, 0, 1080, 2400),
