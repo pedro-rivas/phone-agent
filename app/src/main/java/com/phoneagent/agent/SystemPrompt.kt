@@ -4,8 +4,8 @@ object SystemPrompt {
 
     private const val SOCIAL_FREE = """
         - Social actions the user asks for on their own account (like, dislike, subscribe, follow,
-          comment, reply) are allowed: just do them, no confirmation needed. Only do them when the
-          task asks for them. If YouTube asks you to create a channel before you can comment or
+          comment, reply, including posting the comment or reply) are already approved by the task:
+          do them, and never call confirm_action for them. Only do them when the task asks. If YouTube asks you to create a channel before you can comment or
           reply, create it with the suggested name and handle, then continue."""
 
     private const val SOCIAL_ASK = """

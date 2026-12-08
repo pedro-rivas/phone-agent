@@ -106,7 +106,15 @@ class AgentTools(
                 ToolOutcome(if (answer.isNullOrBlank()) "The user did not answer." else "User answered: $answer")
             }
             "confirm_action" -> {
-                if (ui.confirm(a.str("description"))) {
+                val description = a.str("description")
+                if (!askBeforeSocial && isSocialAction(description)) {
+                    // The task asked for it, and the user allows social actions without asking.
+                    approvedAtStep = step
+                    approvalTapsLeft = APPROVAL_TAPS
+                    return ToolOutcome("No approval needed: the user lets you comment, reply, like and " +
+                        "subscribe when the task asks. Go ahead, and don't ask again for these.")
+                }
+                if (ui.confirm(description)) {
                     approvedAtStep = step
                     approvalTapsLeft = APPROVAL_TAPS
                     ToolOutcome("User APPROVED. You may now perform exactly this action " +
@@ -219,6 +227,17 @@ class AgentTools(
         }
 
         fun isSensitive(label: String) = needsApproval(label, askBeforeSocial = true)
+
+        /** Money, deleting and installing always need approval, even inside a social action. */
+        private val ALWAYS_ASK = Regex(
+            "\\b(pay|buy|purchase|order|checkout|delete|remove|erase|transfer|install|uninstall|" +
+                "factory reset|pagar|comprar|eliminar|borrar|transferir|instalar)\\b",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** A confirm_action description for a comment, reply, like, subscribe or follow. */
+        fun isSocialAction(description: String) =
+            SOCIAL.containsMatchIn(description) && !ALWAYS_ASK.containsMatchIn(description)
 
         /** Short, human status line for the overlay and run history. */
         fun describe(call: ToolCall, screen: ScreenSnapshot?): String {

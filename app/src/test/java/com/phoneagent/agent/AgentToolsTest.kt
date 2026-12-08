@@ -53,7 +53,7 @@ class AgentToolsTest {
         val ui = FakeUi(approve = true)
         val tools = AgentTools(device, ui)
         tools.initialScreen()
-        val c = tools.execute(call("confirm_action", "description" to "Comment 'hi' on the video"), 2)
+        val c = tools.execute(call("confirm_action", "description" to "Send 'hi' to Ana"), 2)
         assertTrue(c.text.contains("APPROVED"))
         // e.g. open the comment box, then Send: both covered by one approval.
         assertFalse(tools.execute(call("tap", "node_id" to sendId), 3).isError)
@@ -62,7 +62,7 @@ class AgentToolsTest {
         // A fourth sensitive tap needs a new approval.
         assertTrue(tools.execute(call("tap", "node_id" to sendId), 6).isError)
         assertEquals(listOf("tap 4", "tap 4", "tap 4"), device.actions)
-        assertEquals(listOf("Comment 'hi' on the video"), ui.confirmations)
+        assertEquals(listOf("Send 'hi' to Ana"), ui.confirmations)
     }
 
     @Test
@@ -98,6 +98,39 @@ class AgentToolsTest {
         assertTrue(tools.execute(call("tap", "node_id" to 2), 3).isError)
         assertTrue(tools.execute(call("tap", "node_id" to 4), 4).isError)
         assertTrue(device.actions.isEmpty())
+    }
+
+    @Test
+    fun `asking to post a comment is approved without showing a dialog`() = runTest {
+        val device = FakeDevice(youtubeScreen)
+        val ui = FakeUi(approve = false) // would deny if it were asked
+        val tools = AgentTools(device, ui)
+        tools.initialScreen()
+        val out = tools.execute(call("confirm_action", "description" to
+            "Post the comment \"¡Qué hermoso video!\" on the latest Mi Querido Zacatecas video on YouTube"), 2)
+        assertTrue(out.text, out.text.startsWith("No approval needed"))
+        assertTrue(ui.confirmations.isEmpty())
+        assertFalse(tools.execute(call("tap", "node_id" to 4), 3).isError) // Send comment
+    }
+
+    @Test
+    fun `money, deleting and installing still show the dialog`() = runTest {
+        val ui = FakeUi(approve = true)
+        val tools = AgentTools(FakeDevice(), ui)
+        tools.initialScreen()
+        tools.execute(call("confirm_action", "description" to "Delete the comment on the video"), 2)
+        tools.execute(call("confirm_action", "description" to "Pay $5 to join the channel"), 3)
+        tools.execute(call("confirm_action", "description" to "Send 'hi' to Ana on WhatsApp"), 4)
+        assertEquals(3, ui.confirmations.size)
+    }
+
+    @Test
+    fun `with the social setting on, comments ask again`() = runTest {
+        val ui = FakeUi(approve = true)
+        val tools = AgentTools(FakeDevice(), ui, askBeforeSocial = true)
+        tools.initialScreen()
+        tools.execute(call("confirm_action", "description" to "Post the comment 'Nice' on the video"), 2)
+        assertEquals(1, ui.confirmations.size)
     }
 
     @Test
