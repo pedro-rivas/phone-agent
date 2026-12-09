@@ -124,6 +124,10 @@ def ensure_online(adb: Adb, max_wait: int = 60, allow_restart: bool = True) -> b
             kicked = True
         time.sleep(3)
     if allow_restart and adb.serial.startswith("emulator-"):
+        # First choice: jump back to the snapshot saved at the start of the run. It comes back
+        # unlocked, so a device with a screen lock needs nobody to unlock it.
+        if restore_snapshot(adb):
+            return True
         print("  (emulator lost its network; cold-restarting it)")
         cold_restart(adb)
         for _ in range(40):  # the network can come up a while after boot
@@ -131,6 +135,47 @@ def ensure_online(adb: Adb, max_wait: int = 60, allow_restart: bool = True) -> b
                 return True
             time.sleep(3)
     return False
+
+
+SNAPSHOT = "phone-agent-ready"
+
+
+def save_snapshot(adb: Adb) -> bool:
+    """Save the emulator's whole state (unlocked, online, service running) to recover to later."""
+    if not adb.serial.startswith("emulator-"):
+        return False
+    out = adb.run("emu", "avd", "snapshot", "save", SNAPSHOT, timeout=180)
+    ok = "OK" in out
+    print(f"  (saved emulator snapshot '{SNAPSHOT}')" if ok else f"  (couldn't save a snapshot: {out[:80]})")
+    return ok
+
+
+def restore_snapshot(adb: Adb) -> bool:
+    """Load the ready snapshot; True if the emulator is back online, unlocked, with the service."""
+    if SNAPSHOT not in adb.run("emu", "avd", "snapshot", "list"):
+        return False
+    print(f"  (emulator lost its network; restoring snapshot '{SNAPSHOT}')")
+    adb.run("emu", "avd", "snapshot", "load", SNAPSHOT, timeout=180)
+    time.sleep(5)
+    adb.run("wait-for-device", timeout=120)
+    for _ in range(30):
+        if online(adb):
+            break
+        adb.shell("cmd wifi connect-network AndroidWifi open")
+        time.sleep(3)
+    else:
+        print("  (snapshot came back offline)")
+        return False
+    if "RUNNING_UNLOCKED" not in adb.shell("dumpsys user | grep -m1 State:"):
+        print("  (snapshot came back locked)")
+        return False
+    if "label=Phone Agent" not in adb.shell("dumpsys accessibility"):
+        adb.shell("settings delete secure enabled_accessibility_services")
+        time.sleep(2)
+        adb.shell(f"settings put secure enabled_accessibility_services {SERVICE}")
+        time.sleep(6)
+    adb.shell("input keyevent KEYCODE_HOME")
+    return True
 
 
 def cold_restart(adb: Adb) -> bool:
@@ -265,6 +310,12 @@ def run_task(adb: Adb, task: dict, timeout: int) -> dict:
                 return False, out
         if t == "screen":
             if screen is None:
+                screen = screen_dump(adb)
+            # Some UIs blink (a paused stopwatch), so re-read a couple of times before failing.
+            for _ in range(2):
+                if re.search(c["regex"], screen):
+                    break
+                time.sleep(1)
                 screen = screen_dump(adb)
             return re.search(c["regex"], screen) is not None, screen[:600]
         if t == "not_screen":
@@ -421,6 +472,9 @@ def main():
         tasks = [t for t in tasks if t["id"] in wanted]
     adb = Adb(a.serial)
     config = preflight(adb)
+    # A known-good state to jump back to if the emulator loses its network mid-run.
+    if not a.no_restart and online(adb):
+        save_snapshot(adb)
     out_dir = ROOT / "results" / datetime.now().strftime("%Y%m%d-%H%M%S")
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"Running {len(tasks)} tasks x {a.trials} on {a.serial} ({config})")
