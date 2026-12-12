@@ -6,6 +6,19 @@ an accessibility service and taps, types and scrolls until the task is done.
 
 Built for personal use and sideloading. It is not on the Play Store.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/pedro-rivas/phone-agent/assets/media/demo.gif" width="300" alt="Demo: from the home screen, the bubble opens a task box; Claude turns on dark mode in Settings, says it out loud, and the run shows up in the history with its cost">
+</p>
+
+<p align="center"><em>"Turn on dark mode and tell me out loud when it is done", from the floating bubble (1.5× speed).
+<a href="https://raw.githubusercontent.com/pedro-rivas/phone-agent/assets/media/demo.mp4">Full-speed MP4</a></em></p>
+
+| Ask from anywhere | Claude at work | Done |
+|:---:|:---:|:---:|
+| <img src="https://raw.githubusercontent.com/pedro-rivas/phone-agent/assets/media/bubble-panel.png" width="240" alt="The bubble's task box over the home screen"> | <img src="https://raw.githubusercontent.com/pedro-rivas/phone-agent/assets/media/working.png" width="240" alt="A glowing frame and live step card while Claude sets a timer"> | <img src="https://raw.githubusercontent.com/pedro-rivas/phone-agent/assets/media/done.png" width="240" alt="Dark theme switched on with a Done card"> |
+| **Home** | **Run history** | **Steps, tokens and cost** |
+| <img src="https://raw.githubusercontent.com/pedro-rivas/phone-agent/assets/media/home.png" width="240" alt="Phone Agent's home screen"> | <img src="https://raw.githubusercontent.com/pedro-rivas/phone-agent/assets/media/history.png" width="240" alt="Recent runs with steps, tokens and cost"> | <img src="https://raw.githubusercontent.com/pedro-rivas/phone-agent/assets/media/run-details.png" width="240" alt="A run's cost breakdown, steps, Claude's notes and what it said out loud"> |
+
 ## What it does
 
 - **Runs tasks from anywhere.** A floating bubble opens a task box over any app. To hide the bubble,
